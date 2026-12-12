@@ -1,9 +1,9 @@
 {
   "app_info": {
     "name": "DigiPot Studio",
-    "version": "0.1.1",
-    "release_date": "08.11.2026",
-    "last_updated": "2026-11-08",
+    "version": "0.4.0",
+    "release_date": "12.12.2026",
+    "last_updated": "2026-12-12",
     "author": "Kurein M N",
     "license": "MIT",
     "repository": "https://github.com/maximkurein/DigiPot-Studio",

@@ -76,7 +76,7 @@ Tauri и веб-режим не ломать. Образец — ~/Project/DigiP
 
 | Шаг | Результат |
 |---|---|
-| Новый крейт рядом | `crates/digipot-egui`: 8 экранов, журнал шины, темы, ⌘1…8 |
+| Новый крейт рядом | `crates/digipot-egui`: 9 экранов, журнал шины, темы, ⌘1…9 |
 | Типизированное состояние | `api::State`, `Engine::state()`, `log_since`, `log_head`, `curve` |
 | Поток движка | `worker.rs`: `Job`/`Reply`, публикация каждые 350 мс, слияние `set_field` |
 | Проверка вида | `make egui-shots` → BMP → `sips` → просмотр |

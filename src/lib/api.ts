@@ -22,6 +22,16 @@ export async function rpc<T = unknown>(cmd: string, args: Record<string, unknown
   return j.data as T;
 }
 
+/** Ask the local model (Ollama on this computer). Never sent anywhere else. */
+export async function aiAsk(url: string, model: string, prompt: string): Promise<string> {
+  if (isTauri) return invoke<string>("ai_ask", { url, model, prompt });
+  const r = await fetch("/api/ai", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url, model, prompt }) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error);
+  return j.data as string;
+}
+
 /** Open an external link: system browser in Tauri, new tab in the browser. */
 export async function openUrl(url: string): Promise<void> {
   if (isTauri) {
@@ -42,10 +52,15 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 /** Save a text file: native dialog in Tauri, download in the browser. */
-export async function saveTextFile(defaultName: string, text: string): Promise<string | null> {
+export interface FileFilter {
+  name: string;
+  extensions: string[];
+}
+
+export async function saveTextFile(defaultName: string, text: string, filter: FileFilter = { name: "Конфигурация MCP4161", extensions: ["txt"] }): Promise<string | null> {
   if (isTauri) {
     const { save } = await import("@tauri-apps/plugin-dialog");
-    const path = await save({ defaultPath: defaultName, filters: [{ name: "Конфигурация MCP4161", extensions: ["txt"] }] });
+    const path = await save({ defaultPath: defaultName, filters: [filter] });
     if (!path) return null;
     await invoke("save_text", { path, text });
     return path;
@@ -59,17 +74,17 @@ export async function saveTextFile(defaultName: string, text: string): Promise<s
   return defaultName;
 }
 
-export async function openTextFile(): Promise<string | null> {
+export async function openTextFile(filter: FileFilter = { name: "Конфигурация", extensions: ["txt", "csv", "h", "json"] }): Promise<string | null> {
   if (isTauri) {
     const { open } = await import("@tauri-apps/plugin-dialog");
-    const path = await open({ multiple: false, filters: [{ name: "Конфигурация", extensions: ["txt", "csv", "h", "json"] }] });
+    const path = await open({ multiple: false, filters: [filter] });
     if (!path || Array.isArray(path)) return null;
     return invoke<string>("load_text", { path });
   }
   return new Promise((resolve) => {
     const inp = document.createElement("input");
     inp.type = "file";
-    inp.accept = ".txt,.csv,.h,.json";
+    inp.accept = filter.extensions.map((x) => "." + x).join(",");
     inp.onchange = async () => {
       const f = inp.files?.[0];
       resolve(f ? await f.text() : null);

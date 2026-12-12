@@ -1,11 +1,11 @@
-import { Binary, CircuitBoard, Database, GraduationCap, Info, Microchip, SlidersVertical, Usb } from "lucide-react";
+import { Activity, Binary, FlaskConical, Waves, CircuitBoard, Database, GraduationCap, Info, Microchip, SlidersVertical, Usb } from "lucide-react";
 import type { ReactNode } from "react";
 import { useSim, useStore } from "../lib/store";
 import { fmtEng } from "../lib/format";
 import type { ViewId } from "../lib/types";
 import { cx } from "./ui";
 
-// Views of the app; keep the order in sync with App.tsx (⌘/Ctrl+1…9).
+// Views of the app; ⌘/Ctrl+1…9 open the first nine, ⌘/Ctrl+0 the tenth.
 export const NAV: { id: ViewId; label: string; hint: string; icon: ReactNode; group: string }[] = [
   { id: "pot", label: "Потенциометр", hint: "Движок, схема, кривые", icon: <SlidersVertical size={16} />, group: "Устройство" },
   { id: "overview", label: "Обзор", hint: "Блок-схема кристалла", icon: <Microchip size={16} />, group: "Устройство" },
@@ -14,6 +14,9 @@ export const NAV: { id: ViewId; label: string; hint: string; icon: ReactNode; gr
   { id: "board", label: "Плата", hint: "mikroBUS, выводы, питание", icon: <CircuitBoard size={16} />, group: "Практика" },
   { id: "hardware", label: "Подключение", hint: "USB-мост, симулятор", icon: <Usb size={16} />, group: "Практика" },
   { id: "learn", label: "Академия", hint: "Как работает кристалл", icon: <GraduationCap size={16} />, group: "Практика" },
+  { id: "scope", label: "Осциллограф", hint: "Запись сеанса, A/B, CSV", icon: <Waves size={16} />, group: "Отладка" },
+  { id: "lab", label: "Опыты", hint: "Замеры, рекомендации, история", icon: <FlaskConical size={16} />, group: "Отладка" },
+  { id: "diag", label: "Диагностика", hint: "Самопроверка, обмен, ИИ", icon: <Activity size={16} />, group: "Отладка" },
   { id: "about", label: "О программе", hint: "Версия, автор, исходный код", icon: <Info size={16} />, group: "Программа" },
 ];
 

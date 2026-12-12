@@ -38,6 +38,9 @@ DigiPot Studio — приложение для управления и изуч�
 | `EGUI.md` | нативный интерфейс egui с примерами кода |
 | `PROMPT_TAURI_TO_EGUI.md` | промт для ИИ: перенос Tauri-проекта на egui скилом `tauri-to-egui` |
 | `docs/release_guide_ru.md` | выпуск релиза |
+| `ROADMAP.md` | план развития по этапам, критерии приёмки, что проверено на ПК / симуляторе / плате |
+| `HARDWARE_TEST.md` | порядок проверки на DIGI POT click с USB-мостом |
+| `.agents/skills/digipot-studio/` | скил проекта и `scripts/verify.sh` — полная проверка перед завершением работы |
 
 ## Что не коммитить
 

@@ -66,7 +66,7 @@ crates/
       content.rs     тексты блоков, платы, уроков (зеркало blocks.ts / board.ts / lessons.ts)
       fmt.rs         форматирование чисел: 2.5 мВ, 10 кОм, 0x1FF
       shots.rs       автоматический обход экранов со снимками
-      views/*.rs     восемь экранов: pot, overview, memory, registers, board, hardware, learn, about
+      views/*.rs     одиннадцать экранов: pot, overview, memory, registers, board, hardware, learn, scope, lab, diag, about
 src-tauri/           ← Tauri-оболочка (не зависит от egui)
 ```
 
@@ -134,7 +134,7 @@ pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
 ```rust
 fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
     self.refresh(ctx);            // 1. забрать то, что опубликовал поток движка
-    self.shortcuts(ctx);          // 2. ⌘/Ctrl + 1…8, ⌘/Ctrl + J
+    self.shortcuts(ctx);          // 2. ⌘/Ctrl + 1…9 и 0, ⌘/Ctrl + J
 
     let sh = &self.sh;            // 3. нарисовать всё; экраны получают только &Shared
     top_bar(ctx, sh);

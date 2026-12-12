@@ -3,10 +3,14 @@
 //! through `Engine::handle(cmd, args)`.
 
 pub mod about;
+pub mod ai;
 pub mod api;
 pub mod bus;
+pub mod diag;
+pub mod lab;
 pub mod model;
 pub mod regs;
+pub mod scope;
 pub mod sim;
 pub mod transport;
 

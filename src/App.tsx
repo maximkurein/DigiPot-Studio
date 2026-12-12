@@ -12,6 +12,9 @@ import { PotView } from "./views/PotView";
 import { MemoryView } from "./views/MemoryView";
 import { HardwareView } from "./views/HardwareView";
 import { LearnView } from "./views/LearnView";
+import { DiagView } from "./views/DiagView";
+import { ScopeView } from "./views/ScopeView";
+import { LabView } from "./views/LabView";
 import { AboutView } from "./views/AboutView";
 import type { ViewId } from "./lib/types";
 
@@ -23,6 +26,9 @@ const VIEWS: Record<ViewId, () => ReactNode> = {
   registers: () => <RegistersView />,
   hardware: () => <HardwareView />,
   learn: () => <LearnView />,
+  scope: () => <ScopeView />,
+  lab: () => <LabView />,
+  diag: () => <DiagView />,
   about: () => <AboutView />,
 };
 
@@ -48,12 +54,12 @@ export default function App() {
     return () => clearInterval(id);
   }, []);
 
-  // keyboard shortcuts: ⌘/Ctrl+1…9 views, ⌘/Ctrl+J bus log
+  // keyboard shortcuts: ⌘/Ctrl+1…9 and 0 views, ⌘/Ctrl+J bus log
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return;
-      const n = Number(e.key);
-      if (n >= 1 && n <= NAV.length) {
+      const n = e.key === "0" ? 10 : Number(e.key);
+      if (n >= 1 && n <= Math.min(10, NAV.length)) {
         e.preventDefault();
         useStore.getState().go(NAV[n - 1].id);
       } else if (e.key === "`" || e.key === "j") {

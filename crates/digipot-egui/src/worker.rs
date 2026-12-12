@@ -12,7 +12,10 @@
 
 use crate::app::Tone;
 use digipot_core::api::{State, Txn};
+use digipot_core::diag::SelfTest;
+use digipot_core::lab::{Advice, Measurement};
 use digipot_core::regs;
+use digipot_core::scope::ScopeData;
 use digipot_core::transport::{self, PortInfo, UsbDev};
 use digipot_core::Engine;
 use eframe::egui;
@@ -35,17 +38,41 @@ pub enum Job {
     Ports,
     /// Exported configuration text (the UI shows the save dialog).
     Export,
+    /// Self-test on a private virtual chip (`selftest`).
+    SelfTest,
+    /// Text snapshot for an AI assistant (`diag_report`).
+    Report,
+    /// Frame time measured on the bridge (`bridge_timing`, BRIDGE 2).
+    BridgeTiming,
+    /// Experiments: run `lab_*` command, then publish history and advice.
+    Lab { cmd: &'static str, args: Value },
+    /// Oscilloscope export: (which, format, from_ms, to_ms) → `Reply::SaveText`.
+    ScopeExport { which: String, format: &'static str, from_ms: Option<f64>, to_ms: Option<f64> },
 }
 
 pub enum Reply {
     Toast(Tone, String),
     ExportText(String),
     Ports(Vec<PortInfo>, Vec<UsbDev>),
+    SelfTest(SelfTest),
+    BridgeTiming(Value),
+    /// History, current advice and the command's own result.
+    Lab {
+        cmd: &'static str,
+        history: Vec<Measurement>,
+        advice: Vec<Advice>,
+        result: Option<Value>,
+    },
+    /// Text for a save dialog: (default file name, extension, text).
+    SaveText(String, &'static str, String),
+    Report(String),
 }
 
 /// What the worker published since the UI last looked.
 pub struct Update {
     pub state: Option<State>,
+    /// New copy of the oscilloscope data (only when it changed).
+    pub scope: Option<ScopeData>,
     /// The bus log was cleared: drop what the UI holds before appending `log`.
     pub log_reset: bool,
     pub log: Vec<Txn>,
@@ -55,6 +82,7 @@ pub struct Update {
 #[derive(Default)]
 struct Inbox {
     state: Option<State>,
+    scope: Option<ScopeData>,
     log_reset: bool,
     log: Vec<Txn>,
     replies: Vec<Reply>,
@@ -84,6 +112,7 @@ impl Worker {
             .name("digipot-engine".into())
             .spawn(move || {
                 let mut head = engine.log_head();
+                let mut scope_rev = u64::MAX;
                 loop {
                     let first = match rx.recv_timeout(IDLE_REFRESH) {
                         Ok(j) => Some(j),
@@ -102,11 +131,16 @@ impl Worker {
                         head = 0;
                     }
                     let state = engine.state();
+                    let scope = (engine.scope().rev != scope_rev).then(|| engine.scope().data());
+                    scope_rev = engine.scope().rev;
                     let new_log: Vec<Txn> = engine.log_since(head).cloned().collect();
                     head = engine.log_head();
                     {
                         let mut ib = lock(&inbox2);
                         ib.state = Some(state);
+                        if scope.is_some() {
+                            ib.scope = scope;
+                        }
                         if reset {
                             ib.log.clear();
                             ib.log_reset = true;
@@ -141,6 +175,7 @@ impl Worker {
         let mut ib = lock(&self.inbox);
         Update {
             state: ib.state.take(),
+            scope: ib.scope.take(),
             log_reset: std::mem::take(&mut ib.log_reset),
             log: std::mem::take(&mut ib.log),
             replies: std::mem::take(&mut ib.replies),
@@ -219,6 +254,40 @@ fn run(engine: &mut Engine, job: Job, replies: &mut Vec<Reply>) -> bool {
                 replies.push(Reply::ExportText(r["text"].as_str().unwrap_or_default().to_string()));
             }
         }
+        Job::SelfTest => {
+            if let Some(r) = call("selftest", json!({}), replies) {
+                match serde_json::from_value::<SelfTest>(r) {
+                    Ok(t) => replies.push(Reply::SelfTest(t)),
+                    Err(e) => replies.push(Reply::Toast(Tone::Err, e.to_string())),
+                }
+            }
+        }
+        Job::Lab { cmd, args } => {
+            let result = call(cmd, args, replies);
+            let advice = engine
+                .handle("lab_advice", json!({}))
+                .ok()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            replies.push(Reply::Lab { cmd, history: engine.lab_history().to_vec(), advice, result });
+        }
+        Job::ScopeExport { which, format, from_ms, to_ms } => {
+            let args = json!({ "which": which, "format": format, "from_ms": from_ms, "to_ms": to_ms });
+            if let Some(r) = call("scope_export", args, replies) {
+                let name = if format == "csv" { "digipot_scope.csv" } else { "digipot_session.jsonl" };
+                replies.push(Reply::SaveText(name.into(), format, r["text"].as_str().unwrap_or_default().to_string()));
+            }
+        }
+        Job::BridgeTiming => {
+            if let Some(r) = call("bridge_timing", json!({ "n": 50 }), replies) {
+                replies.push(Reply::BridgeTiming(r));
+            }
+        }
+        Job::Report => {
+            if let Some(r) = call("diag_report", json!({ "log": 30 }), replies) {
+                replies.push(Reply::Report(r["text"].as_str().unwrap_or_default().to_string()));
+            }
+        }
     }
     false
 }
@@ -258,7 +327,7 @@ mod tests {
     /// Wait until the worker has drained the queue and published.
     fn settle(w: &Worker) -> Update {
         let t0 = Instant::now();
-        let mut acc = Update { state: None, log_reset: false, log: vec![], replies: vec![] };
+        let mut acc = Update { state: None, scope: None, log_reset: false, log: vec![], replies: vec![] };
         while (w.busy() || acc.state.is_none()) && t0.elapsed() < Duration::from_secs(5) {
             let u = w.take();
             if u.log_reset {
@@ -266,6 +335,7 @@ mod tests {
                 acc.log_reset = true;
             }
             acc.state = u.state.or(acc.state);
+            acc.scope = u.scope.or(acc.scope);
             acc.log.extend(u.log);
             acc.replies.extend(u.replies);
             std::thread::sleep(Duration::from_millis(5));
@@ -294,5 +364,30 @@ mod tests {
         assert!(u.log_reset);
         assert!(u.log.iter().all(|t| t.reg == Some(regs::R_WIPER0) || t.op == "note"), "only entries after the clear");
         assert!(!w.busy());
+    }
+
+    #[test]
+    fn selftest_and_report_come_back_as_replies() {
+        let (w, _, _) = Worker::spawn(Engine::new(None), egui::Context::default());
+        w.send(Job::SelfTest);
+        w.send(Job::Report);
+        let u = settle(&w);
+        let t = u.replies.iter().find_map(|r| if let Reply::SelfTest(t) = r { Some(t) } else { None }).unwrap();
+        assert_eq!(t.passed, t.checks.len());
+        assert!(u.replies.iter().any(|r| matches!(r, Reply::Report(s) if s.contains("MCP4161"))));
+        assert_eq!(u.state.unwrap().stats.sim_errors, 0, "self-test did not use the active link");
+    }
+
+    #[test]
+    fn lab_jobs_publish_history_and_advice() {
+        let (w, st0, _) = Worker::spawn(Engine::new(None), egui::Context::default());
+        w.send(Job::Lab { cmd: "lab_trial", args: json!({ "n": 3, "label": "т" }) });
+        let u = settle(&w);
+        let Some(Reply::Lab { history, result, .. }) = u.replies.iter().find(|r| matches!(r, Reply::Lab { .. })) else {
+            panic!("no lab reply");
+        };
+        assert_eq!(history.len(), 1);
+        assert_eq!(result.as_ref().unwrap()["errors"], 0);
+        assert_eq!(u.state.unwrap().stats.frames, st0.stats.frames, "trial ran on its own chip");
     }
 }

@@ -14,6 +14,16 @@ async fn rpc(state: tauri::State<'_, AppState>, cmd: String, args: Value) -> Res
     engine.handle(&cmd, args).map_err(|e| e.to_string())
 }
 
+/// Local language model (Ollama). Runs outside the engine lock, so a slow
+/// answer never blocks the board; only loopback addresses are accepted.
+#[tauri::command]
+async fn ai_ask(url: String, model: String, prompt: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || digipot_core::ai::ask(&url, &model, &prompt))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn save_text(path: String, text: String) -> Result<(), String> {
     std::fs::write(&path, text).map_err(|e| format!("{}: {}", path, e))
@@ -61,7 +71,7 @@ pub fn run() {
             app.manage(AppState(Mutex::new(Engine::new(cfg))));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![rpc, save_text, load_text, open_url])
+        .invoke_handler(tauri::generate_handler![rpc, ai_ask, save_text, load_text, open_url])
         .run(tauri::generate_context!())
         .expect("error while running DigiPot Studio");
 }

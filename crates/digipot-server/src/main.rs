@@ -36,6 +36,29 @@ async fn rpc(State(engine): State<Shared>, Json(req): Json<Req>) -> Json<Value> 
     })
 }
 
+#[derive(Deserialize)]
+struct AiReq {
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    model: String,
+    prompt: String,
+}
+
+/// Local language model (Ollama) on the server's own loopback, outside the engine lock.
+async fn ai(Json(req): Json<AiReq>) -> Json<Value> {
+    let res = tokio::task::spawn_blocking(move || {
+        let url = if req.url.is_empty() { digipot_core::ai::DEFAULT_URL.to_string() } else { req.url };
+        digipot_core::ai::ask(&url, &req.model, &req.prompt).map_err(|e| e.to_string())
+    })
+    .await;
+    Json(match res {
+        Ok(Ok(v)) => json!({ "ok": true, "data": v }),
+        Ok(Err(e)) => json!({ "ok": false, "error": e }),
+        Err(e) => json!({ "ok": false, "error": e.to_string() }),
+    })
+}
+
 fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
@@ -59,6 +82,7 @@ async fn main() {
     let engine: Shared = Arc::new(Mutex::new(Engine::new(config)));
     let app = Router::new()
         .route("/api/rpc", post(rpc))
+        .route("/api/ai", post(ai))
         .fallback_service(ServeDir::new(&dist))
         .layer(CorsLayer::permissive())
         .with_state(engine);

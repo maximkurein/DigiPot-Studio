@@ -8,7 +8,7 @@
   !!! pins from a 5 V board (Uno/Mega/Nano classic) without level shifters.
 
   Protocol (115200 8N1, one command per line, replies end with \n, '#' = comment):
-     ?                    -> BRIDGE 1 <board> spi,spi3,i2c,gpio
+     ?                    -> BRIDGE 2 <board> spi,spi3,i2c,gpio,timing
      CFG <hz> <mode>      -> OK                  SPI clock and mode (0-3)
      S <hex>              -> OK <hex>            SPI full duplex, CS low for the whole frame
      T <hex> <bits>       -> OK <hex>            3-wire SPI read, bit-banged mode 0 at ~100 kHz:
@@ -21,6 +21,9 @@
      IR <aa> <hex|-> <n>  -> OK <hex> | ERR NACK I2C write (optional) + repeated start + read n
      P <pin> 0|1          -> OK                  drive a named output
      G <pin>              -> OK 0|1              read a named pin
+     U                    -> OK <us>             BRIDGE 2: duration of the last S or T frame on the bridge,
+                                                 CS low -> high, micros(); lets the host separate SPI time
+                                                 from USB and driver time
 
   Wiring to the DIGI POT click: SCK -> SCK, MOSI -> MOSI (SDI/SDO), D10 -> CS, GND, 3.3V.
   The click has no control/status pins, so PIN_TABLE is empty (transport.rs PINS = []).
@@ -68,6 +71,7 @@ static uint8_t spiMode = SPI_MODE0;
 static char line[300];
 static uint16_t len = 0;
 static uint8_t buf[128];
+static uint32_t lastFrameUs = 0;  // last S / T frame, CS low -> high
 
 static void reply(const char* s) {
   Serial.print(s);
@@ -145,9 +149,9 @@ static NamedPin* findPin(const char* name) {
 static void handle(char* l) {
   while (*l == ' ') ++l;
   if (l[0] == '?') {
-    Serial.print("BRIDGE 1 ");
+    Serial.print("BRIDGE 2 ");
     Serial.print(BOARD_NAME);
-    Serial.print(" spi,spi3,i2c,gpio\n");
+    Serial.print(" spi,spi3,i2c,gpio,timing\n");
   } else if (!strncmp(l, "CFG ", 4)) {
     char* p;
     uint32_t hz = strtoul(l + 4, &p, 10);
@@ -161,11 +165,13 @@ static void handle(char* l) {
     int n = parseHex(l + 2, buf, sizeof(buf));
     if (n <= 0) return reply("ERR hex");
     SPI.beginTransaction(SPISettings(spiHz, MSBFIRST, spiMode));
+    uint32_t t0 = micros();
     digitalWrite(PIN_CS, LOW);
     delayMicroseconds(1);
     for (int i = 0; i < n; ++i) buf[i] = SPI.transfer(buf[i]);
     delayMicroseconds(1);
     digitalWrite(PIN_CS, HIGH);
+    lastFrameUs = micros() - t0;
     SPI.endTransaction();
     printHex(buf, n);
   } else if (l[0] == 'T' && l[1] == ' ') {
@@ -175,7 +181,9 @@ static void handle(char* l) {
     int drive = atoi(sp + 1);
     int n = parseHex(l + 2, buf, sizeof(buf));
     if (n <= 0 || drive < 0 || drive > n * 8) return reply("ERR hex");
+    uint32_t t0 = micros();
     spi3(buf, n, drive);
+    lastFrameUs = micros() - t0;
     printHex(buf, n);
   } else if (!strncmp(l, "IW ", 3)) {
     char* p;
@@ -219,6 +227,10 @@ static void handle(char* l) {
     NamedPin* np = findPin(l + 2);
     if (!np) return reply("ERR pin");
     reply(digitalRead(np->pin) ? "OK 1" : "OK 0");
+  } else if (l[0] == 'U' && l[1] == 0) {
+    Serial.print("OK ");
+    Serial.print(lastFrameUs);
+    Serial.print('\n');
   } else if (l[0] == 0) {
     // empty line
   } else {

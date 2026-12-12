@@ -1,7 +1,7 @@
 {
   "name": "digipot-studio",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.4.0",
   "description": "DigiPot Studio — 8-битный цифровой потенциометр с EEPROM и SPI",
   "author": "Kurein M N",
   "license": "MIT",

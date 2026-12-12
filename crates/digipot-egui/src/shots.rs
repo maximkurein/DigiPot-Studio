@@ -14,6 +14,40 @@ fn steps() -> Vec<(View, bool, bool)> {
     v
 }
 
+/// A synthetic JSONL session for the tour: the code ramps 0 → 256 and back over
+/// 12 s, V_W follows a 10 kΩ divider at 3.3 V scaled by `k`. Replayed only.
+pub fn demo_session(name: &str, k: f64) -> String {
+    use digipot_core::scope::{Mark, Sample, Session};
+    let mut s = Session {
+        name: format!("демо {}", name),
+        version: digipot_core::about::VERSION.into(),
+        source: "sim".into(),
+        interval_ms: 100.0,
+        ..Default::default()
+    };
+    for i in 0..=120u32 {
+        let t = i as f64 * 100.0;
+        let code = if i <= 60 { i * 256 / 60 } else { (120 - i) * 256 / 60 };
+        s.samples.push(Sample {
+            t_ms: t,
+            code,
+            rwb: 75.0 + 10_000.0 * k * code as f64 / 256.0,
+            vw: 3.3 * code as f64 / 256.0,
+            meter_vw: Some(3.3 * code as f64 / 256.0 * (0.995 + 0.01 * k)),
+            meter_rwb: Some(75.0 + 10_400.0 * k * code as f64 / 256.0),
+            frame_us: Some(40.0 + 15.0 * ((i as f64) * 0.7).sin().abs() * k),
+            link_errors: 0,
+            sim_errors: u64::from(i > 90),
+            mismatch: false,
+        });
+        if i % 10 == 5 {
+            s.marks.push(Mark { t_ms: t, kind: "write".into(), text: "WIPER0".into() });
+        }
+    }
+    s.marks.push(Mark { t_ms: 9100.0, kind: "error".into(), text: "симулятор: CMDERR".into() });
+    s.jsonl()
+}
+
 pub struct Shots {
     dir: PathBuf,
     idx: usize,

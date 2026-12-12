@@ -1,0 +1,4 @@
+interface:
+  display_name: "DigiPot Studio"
+  short_description: "MCP4161 и DIGI POT click: модель, симулятор, два интерфейса, мост"
+  default_prompt: "Используй $digipot-studio для проверки DigiPot Studio по ROADMAP.md и отдели результаты виртуального кристалла от проверок на DIGI POT click."

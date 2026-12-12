@@ -14,6 +14,7 @@ use crate::widgets as w;
 use crate::worker::{Job, Reply, Worker};
 use digipot_core::api::{State, Txn};
 use digipot_core::regs::{self, REGS};
+use digipot_core::scope::ScopeData;
 use digipot_core::transport::{PortInfo, UsbDev};
 use digipot_core::{about, Engine};
 use eframe::egui::{self, Align, Color32, Key, Layout, RichText};
@@ -32,11 +33,14 @@ pub enum View {
     Board,
     Hardware,
     Learn,
+    Scope,
+    Lab,
+    Diag,
     About,
 }
 
-/// Views of the app in sidebar order (⌘/Ctrl + 1…8): (view, icon, label, hint, group).
-pub const NAV: [(View, &str, &str, &str, &str); 8] = [
+/// Views of the app in sidebar order (⌘/Ctrl + 1…9, 0 for the tenth; About is on the top bar): (view, icon, label, hint, group).
+pub const NAV: [(View, &str, &str, &str, &str); 11] = [
     (View::Pot, "📈", "Потенциометр", "Движок, схема, кривые", "Устройство"),
     (View::Overview, "🔲", "Обзор", "Блок-схема кристалла", "Устройство"),
     (View::Memory, "💾", "EEPROM", "Память, включение питания", "Устройство"),
@@ -44,6 +48,9 @@ pub const NAV: [(View, &str, &str, &str, &str); 8] = [
     (View::Board, "📟", "Плата", "mikroBUS, выводы, питание", "Практика"),
     (View::Hardware, "🔌", "Подключение", "USB-мост, симулятор", "Практика"),
     (View::Learn, "🎓", "Академия", "Как работает кристалл", "Практика"),
+    (View::Scope, "〰", "Осциллограф", "Запись сеанса, A/B, CSV", "Отладка"),
+    (View::Lab, "🔧", "Опыты", "Замеры, советы, история", "Отладка"),
+    (View::Diag, "🔬", "Диагностика", "Самопроверка, обмен, ИИ", "Отладка"),
     (View::About, "ℹ", "О программе", "Версия, автор, исходный код", "Программа"),
 ];
 
@@ -66,6 +73,24 @@ pub enum Act {
     Raw(String, Option<u32>),
     ReadNv,
     RefreshPorts,
+    SelfTest,
+    Report,
+    BridgeTiming,
+    ScopeExport {
+        which: String,
+        format: &'static str,
+        from_ms: Option<f64>,
+        to_ms: Option<f64>,
+    },
+    ScopeLoad(&'static str),
+    Lab(&'static str, Value),
+    /// Ask the local model (Ollama) in a background thread; loopback only.
+    Ask {
+        url: String,
+        model: String,
+        prompt: String,
+    },
+    Copy(String),
     ClearLog,
     Console(bool),
     Theme(bool),
@@ -74,6 +99,7 @@ pub enum Act {
 /// What every view may read, plus the action queue.
 pub struct Shared {
     pub st: State,
+    pub scope: ScopeData,
     pub log: Vec<Txn>,
     pub pal: Pal,
     pub view: View,
@@ -132,6 +158,13 @@ pub struct ViewState {
     pub board: views::board::BoardState,
     pub learn: usize,
     pub console: ConsoleState,
+    pub diag: views::diag::DiagState,
+    pub scope: views::scope::ScopeState,
+    pub lab: views::lab::LabState,
+    /// The screenshot tour already ran its demo trial.
+    pub lab_demo: bool,
+    /// The screenshot tour already loaded its demo sessions.
+    pub scope_demo: bool,
 }
 
 #[derive(Default)]
@@ -174,6 +207,8 @@ pub struct App {
     busy_since: Option<Instant>,
     t0: Instant,
     shots: Option<crate::shots::Shots>,
+    /// Answer of a local-model request running on its own thread.
+    ai_rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
 }
 
 /// Same file as the Tauri app (`app_config_dir()/digipot-studio.json`), so
@@ -199,11 +234,14 @@ impl App {
         let console_open = get("console").map(|c| c == "1").unwrap_or(false);
         let pal = Pal::get(dark);
         theme::apply(&cc.egui_ctx, &pal);
-        let (worker, st, log) = Worker::spawn(Engine::new(config_path()), cc.egui_ctx.clone());
+        // the screenshot tour runs on a throwaway engine: no saved settings or lab history are touched
+        let cfg = if std::env::var_os("DIGIPOT_SHOTS").is_some() { None } else { config_path() };
+        let (worker, st, log) = Worker::spawn(Engine::new(cfg), cc.egui_ctx.clone());
         App {
             worker,
             sh: Shared {
                 st,
+                scope: ScopeData::default(),
                 log,
                 pal,
                 view: View::Pot,
@@ -220,6 +258,7 @@ impl App {
             busy_since: None,
             t0: Instant::now(),
             shots: crate::shots::Shots::from_env(),
+            ai_rx: None,
         }
     }
 
@@ -228,6 +267,9 @@ impl App {
         let u = self.worker.take();
         if let Some(st) = u.state {
             self.sh.st = st;
+        }
+        if let Some(sc) = u.scope {
+            self.sh.scope = sc;
         }
         if u.log_reset {
             self.sh.log.clear();
@@ -251,6 +293,60 @@ impl App {
                     }
                     hw.usb = Some(usb);
                 }
+                Reply::SelfTest(t) => {
+                    let all = t.passed == t.checks.len();
+                    self.toast(
+                        if all { Tone::Ok } else { Tone::Err },
+                        format!("Самопроверка: {} из {}", t.passed, t.checks.len()),
+                    );
+                    self.vs.diag.test = Some(t);
+                    self.vs.diag.running = false;
+                }
+                Reply::Report(text) => self.vs.diag.report = text,
+                Reply::BridgeTiming(v) => self.vs.diag.timing = Some(v),
+                Reply::SaveText(name, ext, text) => self.save_text(&name, ext, text),
+                Reply::Lab { cmd, history, advice, result } => {
+                    let lab = &mut self.vs.lab;
+                    lab.history = history;
+                    lab.advice = advice;
+                    let ids: Vec<u64> = lab.history.iter().map(|m| m.id).collect();
+                    lab.sel.retain(|id| ids.contains(id));
+                    match (cmd, result) {
+                        ("lab_try", Some(v)) => lab.tried = serde_json::from_value(v).ok(),
+                        ("lab_compare", Some(v)) => lab.compare = Some(v),
+                        ("lab_trial", Some(v)) => {
+                            let e = v["errors"].as_u64().unwrap_or(0);
+                            self.toast(
+                                if e == 0 { Tone::Ok } else { Tone::Err },
+                                format!("Замер №{}: ошибок {}", v["id"], e),
+                            );
+                        }
+                        ("lab_apply", Some(_)) => {
+                            self.toast(Tone::Ok, "Настройки модели изменены, откат записан в журнал")
+                        }
+                        ("lab_clear", _) => {
+                            lab.tried = None;
+                            lab.compare = None;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if let Some(rx) = &self.ai_rx {
+            if let Ok(r) = rx.try_recv() {
+                self.ai_rx = None;
+                let d = &mut self.vs.diag;
+                d.asking = false;
+                match r {
+                    Ok(text) => d.answer = text,
+                    Err(e) => {
+                        d.answer.clear();
+                        self.toast(Tone::Err, format!("Локальная модель: {}", e));
+                    }
+                }
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(250));
             }
         }
         let busy = self.worker.busy();
@@ -275,6 +371,15 @@ impl App {
         {
             match std::fs::write(&path, text) {
                 Ok(()) => self.toast(Tone::Ok, format!("Конфигурация сохранена: {}", path.display())),
+                Err(e) => self.toast(Tone::Err, format!("{}: {}", path.display(), e)),
+            }
+        }
+    }
+
+    fn save_text(&mut self, name: &str, ext: &str, text: String) {
+        if let Some(path) = rfd::FileDialog::new().set_file_name(name).add_filter(ext, &[ext]).save_file() {
+            match std::fs::write(&path, text) {
+                Ok(()) => self.toast(Tone::Ok, format!("Сохранено: {}", path.display())),
                 Err(e) => self.toast(Tone::Err, format!("{}: {}", path.display(), e)),
             }
         }
@@ -322,6 +427,45 @@ impl App {
                 self.vs.hardware.loaded = true;
                 self.send(Job::Ports);
             }
+            Act::SelfTest => {
+                self.vs.diag.running = true;
+                self.send(Job::SelfTest);
+            }
+            Act::Report => self.send(Job::Report),
+            Act::BridgeTiming => self.send(Job::BridgeTiming),
+            Act::ScopeExport { which, format, from_ms, to_ms } => {
+                self.send(Job::ScopeExport { which, format, from_ms, to_ms })
+            }
+            Act::ScopeLoad(slot) => {
+                let Some(path) =
+                    rfd::FileDialog::new().add_filter("Сеанс DigiPot", &["jsonl", "json", "txt"]).pick_file()
+                else {
+                    return;
+                };
+                match std::fs::read_to_string(&path) {
+                    Ok(text) => self.send(Job::Rpc {
+                        cmd: "scope_load",
+                        args: json!({ "slot": slot, "text": text }),
+                        ok: Some(format!("Сеанс загружен в {}", slot)),
+                    }),
+                    Err(e) => self.toast(Tone::Err, format!("{}: {}", path.display(), e)),
+                }
+            }
+            Act::Lab(cmd, args) => self.send(Job::Lab { cmd, args }),
+            Act::Ask { url, model, prompt } => {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let c = ctx.clone();
+                self.vs.diag.asking = true;
+                self.ai_rx = Some(rx);
+                std::thread::spawn(move || {
+                    let _ = tx.send(digipot_core::ai::ask(&url, &model, &prompt).map_err(|e| e.to_string()));
+                    c.request_repaint();
+                });
+            }
+            Act::Copy(text) => {
+                ctx.copy_text(text);
+                self.toast(Tone::Ok, "Снимок скопирован — вставьте его в чат ИИ");
+            }
             Act::ClearLog => self.send(Job::Rpc { cmd: "clear_log", args: json!({}), ok: None }),
             Act::Console(open) => self.sh.console_open = open,
             Act::Theme(dark) => {
@@ -332,7 +476,18 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        let keys = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8];
+        let keys = [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+            Key::Num7,
+            Key::Num8,
+            Key::Num9,
+            Key::Num0,
+        ];
         ctx.input_mut(|i| {
             for (n, k) in keys.iter().enumerate() {
                 if i.consume_key(egui::Modifiers::COMMAND, *k) {
@@ -357,6 +512,36 @@ impl eframe::App for App {
             if dark != self.sh.pal.dark {
                 self.sh.pal = Pal::get(dark);
                 theme::apply(ctx, &self.sh.pal);
+            }
+            // the tour shows the oscilloscope with two replayed demo sessions
+            if view == View::Scope && self.sh.scope.status.slots[1].is_none() && !self.vs.scope_demo {
+                self.vs.scope_demo = true;
+                for (slot, k) in [("A", 1.0), ("B", 1.08)] {
+                    self.send(Job::Rpc {
+                        cmd: "scope_load",
+                        args: json!({ "slot": slot, "text": crate::shots::demo_session(slot, k) }),
+                        ok: None,
+                    });
+                }
+                self.vs.scope.show = views::scope::Show::Ab;
+                self.vs.scope.cur = [20.0, 70.0];
+            }
+            // the tour shows the diagnostics screen with results, not empty
+            if view == View::Lab && !self.vs.lab_demo {
+                self.vs.lab_demo = true;
+                self.vs.lab.loaded = true;
+                self.vs.lab.n = 10;
+                self.send(Job::Lab { cmd: "lab_clear", args: json!({}) });
+                self.send(Job::Lab { cmd: "lab_trial", args: json!({ "n": 10, "label": "Исходный" }) });
+                self.send(Job::Lab { cmd: "lab_try", args: json!({ "id": "rab", "n": 10 }) });
+                self.send(Job::Lab {
+                    cmd: "lab_trial", args: json!({ "n": 10, "label": "Повтор после прогрева" })
+                });
+            }
+            if view == View::Diag && self.vs.diag.test.is_none() && !self.vs.diag.running {
+                self.vs.diag.running = true;
+                self.send(Job::SelfTest);
+                self.send(Job::Report);
             }
         }
 
@@ -385,6 +570,9 @@ impl eframe::App for App {
                         View::Board => views::board::show(ui, sh, &mut vs.board),
                         View::Hardware => views::hardware::show(ui, sh, &mut vs.hardware),
                         View::Learn => views::learn::show(ui, sh, &mut vs.learn),
+                        View::Scope => views::scope::show(ui, sh, &mut vs.scope),
+                        View::Lab => views::lab::show(ui, sh, &mut vs.lab),
+                        View::Diag => views::diag::show(ui, sh, &mut vs.diag),
                         View::About => views::about::show(ui, sh),
                     }
                 });

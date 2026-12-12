@@ -1084,7 +1084,7 @@ dependencies = [
 
 [[package]]
 name = "digipot-core"
-version = "0.1.1"
+version = "0.4.0"
 dependencies = [
  "nusb",
  "serde",
@@ -1095,7 +1095,7 @@ dependencies = [
 
 [[package]]
 name = "digipot-egui"
-version = "0.1.1"
+version = "0.4.0"
 dependencies = [
  "digipot-core",
  "eframe",
@@ -1107,7 +1107,7 @@ dependencies = [
 
 [[package]]
 name = "digipot-server"
-version = "0.1.1"
+version = "0.4.0"
 dependencies = [
  "axum",
  "digipot-core",
@@ -1119,7 +1119,7 @@ dependencies = [
 
 [[package]]
 name = "digipot-studio"
-version = "0.1.1"
+version = "0.4.0"
 dependencies = [
  "digipot-core",
  "serde_json",

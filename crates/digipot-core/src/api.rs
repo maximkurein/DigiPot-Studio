@@ -13,6 +13,7 @@ use crate::about;
 use crate::bus::{self, Frame};
 use crate::model::{self, Derived, Settings};
 use crate::regs::{self, Words, FIELDS, FULL_SCALE, NUM_REGS, REGS};
+use crate::scope::{self, Mark, Recorder, Sample, ScopeStatus, Session, Trigger};
 use crate::sim::{Meter, SimStatus, VirtualChip};
 use crate::transport::{self, Link, SerialBridge, PINS};
 use crate::{Error, Result};
@@ -76,6 +77,45 @@ pub struct State {
     pub sim: Option<SimStatus>,
     pub meter: Option<Meter>,
     pub ee_writes: u64,
+    pub stats: LinkStats,
+    pub scope: ScopeStatus,
+}
+
+/// Bus-exchange statistics of the active link since it was connected. Times are
+/// measured on the PC around one `Link` call, so for the USB bridge they include
+/// the serial driver and the bridge firmware, not only the SPI frame itself.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct LinkStats {
+    /// Frames sent (SPI, 3-wire SPI, I²C).
+    pub frames: u64,
+    /// Frames the link reported as failed (port error, timeout, bad reply).
+    pub link_errors: u64,
+    /// Frames the simulator rejected (CMDERR, drive conflict). Always 0 on
+    /// hardware: the real chip does not report why it ignored a command.
+    pub sim_errors: u64,
+    pub last_us: Option<f64>,
+    pub min_us: Option<f64>,
+    pub max_us: Option<f64>,
+    pub mean_us: Option<f64>,
+    /// "pc" — measured on this computer around the link call.
+    pub source: &'static str,
+}
+
+impl LinkStats {
+    fn new() -> Self {
+        LinkStats { source: "pc", ..Default::default() }
+    }
+
+    fn add(&mut self, us: f64, link_ok: bool, sim_err: bool) {
+        let n = self.frames as f64;
+        self.frames += 1;
+        self.link_errors += u64::from(!link_ok);
+        self.sim_errors += u64::from(sim_err);
+        self.last_us = Some(us);
+        self.min_us = Some(self.min_us.map_or(us, |m| m.min(us)));
+        self.max_us = Some(self.max_us.map_or(us, |m| m.max(us)));
+        self.mean_us = Some((self.mean_us.unwrap_or(0.0) * n + us) / (n + 1.0));
+    }
 }
 
 impl Readback {
@@ -100,6 +140,9 @@ pub struct Engine {
     link_error: Option<String>,
     /// EEPROM writes issued in this session (endurance awareness).
     ee_writes: u64,
+    stats: LinkStats,
+    scope: Recorder,
+    lab: crate::lab::Lab,
 }
 
 fn arg<T: for<'de> Deserialize<'de>>(v: &Value, key: &str) -> Result<T> {
@@ -139,6 +182,7 @@ impl Engine {
             }
         }
         let sim = VirtualChip::new(p.settings.clone());
+        let lab_path = cfg_path.as_ref().and_then(|c| c.parent()).map(|d| d.join("digipot-lab.json"));
         let mut e = Engine {
             regs,
             dev: Some(por),
@@ -152,6 +196,9 @@ impl Engine {
             readback: Readback::empty(),
             link_error: None,
             ee_writes: 0,
+            stats: LinkStats::new(),
+            scope: Recorder::default(),
+            lab: crate::lab::Lab::open(lab_path),
         };
         e.note("Запуск: подключён виртуальный MCP4161 (симулятор)");
         if e.auto_apply {
@@ -208,6 +255,7 @@ impl Engine {
     // ───────────── bus ─────────────
 
     fn transfer(&mut self, f: &Frame) -> Result<Vec<u8>> {
+        let t0 = Instant::now();
         let r = match f {
             Frame::Spi(tx) => self.link.spi(tx),
             Frame::Spi3 { tx, drive_bits } => self.link.spi3(tx, *drive_bits),
@@ -218,8 +266,11 @@ impl Engine {
             Ok(_) => self.link_error = None,
             Err(e) => self.fail(e),
         }
+        let us = t0.elapsed().as_secs_f64() * 1e6;
         // The simulator explains what the real chip would silently reject.
-        if let Some(msg) = self.link.as_sim().and_then(|s| s.take_error()) {
+        let sim_err = self.link.as_sim().and_then(|s| s.take_error());
+        self.stats.add(us, r.is_ok(), sim_err.is_some());
+        if let Some(msg) = sim_err {
             let mut t = Self::txn("note", format!("симулятор: {}", msg));
             t.ok = false;
             self.push_log(t);
@@ -359,6 +410,56 @@ impl Engine {
         Ok((frame, rx, v))
     }
 
+    /// Read STATUS `n` times (a read changes nothing on the chip) and split the
+    /// frame time into what the bridge measured on its side (CS low → high) and
+    /// the rest (USB, driver, host). Needs bridge firmware with `BRIDGE 2 … timing`.
+    fn bridge_timing(&mut self, n: usize) -> Result<Value> {
+        let status = REGS.iter().position(|r| r.name == "STATUS").unwrap_or(0);
+        if self.link.info().kind == "sim" {
+            return Ok(
+                json!({ "supported": false, "reason": "подключён симулятор: замер на мосте делается только с платой" }),
+            );
+        }
+        if self.link.bridge_frame_us()?.is_none() {
+            return Ok(json!({
+                "supported": false,
+                "reason": "прошивка моста без замера времени (нужен BRIDGE 2 с возможностью timing) — обновите firmware/bridge",
+            }));
+        }
+        let (mut pc, mut br, mut errors) = (vec![], vec![], 0usize);
+        for _ in 0..n {
+            let t0 = Instant::now();
+            let ok = matches!(self.read_raw(status), Ok((_, _, Some(_))));
+            pc.push(t0.elapsed().as_secs_f64() * 1e6);
+            if !ok {
+                errors += 1;
+            }
+            if let Some(us) = self.link.bridge_frame_us()? {
+                br.push(us);
+            }
+        }
+        let mean = |v: &[f64]| if v.is_empty() { None } else { Some(v.iter().sum::<f64>() / v.len() as f64) };
+        let max = |v: &[f64]| v.iter().cloned().fold(None, |m: Option<f64>, x| Some(m.map_or(x, |m| m.max(x))));
+        let (pc_mean, br_mean) = (mean(&pc), mean(&br));
+        self.note(format!(
+            "Замер времени кадра на мосте: {} чтений STATUS, ошибок {}, на мосте в среднем {:.0} мкс, на ПК {:.0} мкс",
+            n,
+            errors,
+            br_mean.unwrap_or(0.0),
+            pc_mean.unwrap_or(0.0)
+        ));
+        Ok(json!({
+            "supported": true,
+            "n": n,
+            "errors": errors,
+            "pc_us_mean": pc_mean,
+            "pc_us_max": max(&pc),
+            "bridge_us_mean": br_mean,
+            "bridge_us_max": max(&br),
+            "rest_us_mean": pc_mean.zip(br_mean).map(|(p, b)| p - b),
+        }))
+    }
+
     pub fn read_register(&mut self, r: usize) -> Result<u32> {
         let res = self.read_raw(r);
         let mut t = Self::txn("read", format!("чтение {}", REGS[r].name));
@@ -423,6 +524,7 @@ impl Engine {
 
     /// Full typed state (polls the simulator, so it needs `&mut`).
     pub fn state(&mut self) -> State {
+        self.scope_tick();
         State {
             regs: self.regs,
             desired: sanitized(&self.regs),
@@ -441,6 +543,8 @@ impl Engine {
             sim: self.sim_status(),
             meter: self.link.as_sim().map(|s| s.meter()),
             ee_writes: self.ee_writes,
+            stats: self.stats.clone(),
+            scope: self.scope.status(),
         }
     }
 
@@ -464,10 +568,260 @@ impl Engine {
         (c, self.link.as_sim().map(|s| s.meter()))
     }
 
+    // ───────────── oscilloscope ─────────────
+
+    fn now_ms(&self) -> f64 {
+        self.t0.elapsed().as_secs_f64() * 1e3
+    }
+
+    /// Take a sample if recording and due. Reads only what the engine already
+    /// knows: no frame goes to the link.
+    pub fn scope_tick(&mut self) {
+        let now = self.now_ms();
+        if !self.scope.due(now) {
+            return;
+        }
+        let d = self.derived();
+        let metric = |k: &str| d.metrics.iter().find(|m| m.key == k).map(|m| m.value).unwrap_or(0.0);
+        let meter = self.link.as_sim().map(|s| s.meter());
+        let sample = Sample {
+            t_ms: 0.0,
+            code: metric("code") as u32,
+            rwb: metric("rwb"),
+            vw: metric("vw"),
+            meter_vw: meter.as_ref().map(|m| m.vw),
+            meter_rwb: meter.as_ref().map(|m| m.rwb),
+            frame_us: self.stats.last_us,
+            link_errors: self.stats.link_errors,
+            sim_errors: self.stats.sim_errors,
+            mismatch: self.readback.matches.contains(&Some(false)),
+        };
+        let cursor = self.scope.log_cursor;
+        // first sample: marks before it would get negative times, skip them
+        let first = self.scope.live.samples.is_empty();
+        let marks: Vec<Mark> = self
+            .log
+            .iter()
+            .filter(|t| t.id > cursor && !first)
+            .map(|t| Mark {
+                t_ms: self.scope.rel(t.t_ms).max(0.0),
+                kind: if !t.ok {
+                    "error"
+                } else {
+                    match t.op {
+                        "write" | "raw" => "write",
+                        "read" => "read",
+                        _ => "note",
+                    }
+                }
+                .into(),
+                text: match t.reg {
+                    Some(r) => format!("{} {}", REGS[r].name, t.note),
+                    None => t.note.clone(),
+                },
+            })
+            .collect();
+        self.scope.log_cursor = self.log_head();
+        self.scope.add(now, sample, marks);
+    }
+
+    /// Typed access for native UIs (egui reads it when `rev` changes).
+    pub fn scope(&self) -> &Recorder {
+        &self.scope
+    }
+
+    fn scope_rpc(&mut self, cmd: &str, a: &Value) -> Result<Value> {
+        let bad = |e: String| Error::Invalid(e);
+        match cmd {
+            "scope_start" => {
+                let interval = opt::<f64>(a, "interval_ms").unwrap_or(350.0).clamp(50.0, 60_000.0);
+                let trigger: Option<Trigger> = opt(a, "trigger");
+                if let Some(t) = &trigger {
+                    t.validate().map_err(bad)?;
+                }
+                let name = opt::<String>(a, "name").unwrap_or_else(|| "Запись".into());
+                let source = self.link.info().kind;
+                let head = self.log_head();
+                self.scope.start(name, source, interval, trigger, head);
+                self.scope_tick();
+                Ok(serde_json::to_value(self.scope.status())?)
+            }
+            "scope_stop" => {
+                self.scope.stop();
+                Ok(serde_json::to_value(self.scope.status())?)
+            }
+            "scope_get" => {
+                // {"which": "live"|"A"|"B", "since": n} → samples from index n
+                let which = opt::<String>(a, "which").unwrap_or_else(|| "live".into());
+                let since = opt::<usize>(a, "since").unwrap_or(0);
+                let s = self.scope.session(&which).map_err(bad)?;
+                Ok(json!({
+                    "status": self.scope.status(),
+                    "name": s.name, "source": s.source, "interval_ms": s.interval_ms, "fired_ms": s.fired_ms,
+                    "total": s.samples.len(),
+                    "samples": s.samples.iter().skip(since).collect::<Vec<_>>(),
+                    "marks": s.marks,
+                }))
+            }
+            "scope_export" => {
+                let which = opt::<String>(a, "which").unwrap_or_else(|| "live".into());
+                let format = opt::<String>(a, "format").unwrap_or_else(|| "csv".into());
+                let s = self.scope.session(&which).map_err(bad)?;
+                let text = match format.as_str() {
+                    "csv" => s.csv(opt(a, "from_ms"), opt(a, "to_ms")),
+                    "jsonl" => s.jsonl(),
+                    f => return Err(bad(format!("формат {} — ожидается csv или jsonl", f))),
+                };
+                Ok(json!({ "text": text, "name": s.name }))
+            }
+            "scope_load" => {
+                let slot = Recorder::slot_index(&arg::<String>(a, "slot")?).map_err(bad)?;
+                let text: String = arg(a, "text")?;
+                let mut s = Session::from_jsonl(&text).map_err(bad)?;
+                if let Some(n) = opt::<String>(a, "name") {
+                    s.name = n;
+                }
+                self.scope.slots[slot] = Some(s);
+                self.scope.rev += 1;
+                Ok(serde_json::to_value(self.scope.status())?)
+            }
+            "scope_keep" => {
+                // copy the live recording into slot A or B
+                let slot = Recorder::slot_index(&arg::<String>(a, "slot")?).map_err(bad)?;
+                if self.scope.live.samples.is_empty() {
+                    return Err(bad("нет записи: сначала запустите осциллограф".into()));
+                }
+                let mut s = self.scope.live.clone();
+                if let Some(n) = opt::<String>(a, "name") {
+                    s.name = n;
+                }
+                self.scope.slots[slot] = Some(s);
+                self.scope.rev += 1;
+                Ok(serde_json::to_value(self.scope.status())?)
+            }
+            "scope_clear" => {
+                match opt::<String>(a, "slot") {
+                    Some(x) => self.scope.slots[Recorder::slot_index(&x).map_err(bad)?] = None,
+                    None => {
+                        self.scope.stop();
+                        self.scope.live = Session::default();
+                    }
+                }
+                self.scope.rev += 1;
+                Ok(serde_json::to_value(self.scope.status())?)
+            }
+            "scope_compare" => {
+                let [a, b] = &self.scope.slots;
+                Ok(serde_json::to_value(scope::compare(a.as_ref(), b.as_ref()))?)
+            }
+            _ => Err(Error::UnknownCommand(cmd.into())),
+        }
+    }
+
+    // ───────────── experiments ─────────────
+
+    /// Experiment history (newest last), for native UIs.
+    pub fn lab_history(&self) -> &[crate::lab::Measurement] {
+        &self.lab.history
+    }
+
+    fn lab_last_trial(&self) -> Option<&crate::lab::Measurement> {
+        self.lab.history.iter().rev().find(|m| m.advice.is_none())
+    }
+
+    fn lab_rpc(&mut self, cmd: &str, a: &Value) -> Result<Value> {
+        use crate::lab;
+        let bad = |e: String| Error::Invalid(e);
+        match cmd {
+            "lab_trial" => {
+                let n = opt::<usize>(a, "n").unwrap_or(10);
+                let label = opt::<String>(a, "label").filter(|l| !l.trim().is_empty()).unwrap_or_else(|| "Опыт".into());
+                let st = self.state();
+                let m = self.lab.push(lab::trial(&st, &st.settings, n, &label));
+                self.note(format!(
+                    "Опыт на виртуальном кристалле «{}»: {} чтений, ошибок {}",
+                    label,
+                    m.n * 2,
+                    m.errors
+                ));
+                Ok(serde_json::to_value(m)?)
+            }
+            "lab_history" => Ok(serde_json::to_value(&self.lab.history)?),
+            "lab_note" => {
+                let id: u64 = arg(a, "id")?;
+                if !self.lab.note(id, arg(a, "note")?) {
+                    return Err(bad(format!("нет замера №{}", id)));
+                }
+                Ok(serde_json::to_value(&self.lab.history)?)
+            }
+            "lab_delete" => {
+                let id: u64 = arg(a, "id")?;
+                self.lab.delete(id);
+                Ok(serde_json::to_value(&self.lab.history)?)
+            }
+            "lab_clear" => {
+                self.lab.clear();
+                Ok(json!([]))
+            }
+            "lab_compare" => {
+                let (x, y): (u64, u64) = (arg(a, "a")?, arg(a, "b")?);
+                let ma = self.lab.get(x).ok_or_else(|| bad(format!("нет замера №{}", x)))?;
+                let mb = self.lab.get(y).ok_or_else(|| bad(format!("нет замера №{}", y)))?;
+                Ok(json!({ "a": ma, "b": mb, "delta": lab::compare(ma, mb) }))
+            }
+            "lab_advice" => {
+                let st = self.state();
+                Ok(serde_json::to_value(lab::advise(&st, self.lab_last_trial()))?)
+            }
+            "lab_try" => {
+                let id: String = arg(a, "id")?;
+                let n = opt::<usize>(a, "n").unwrap_or(10);
+                let st = self.state();
+                let adv = lab::advise(&st, self.lab_last_trial())
+                    .into_iter()
+                    .find(|x| x.id == id)
+                    .ok_or_else(|| bad(format!("рекомендация {} больше не актуальна — обновите список", id)))?;
+                let mut r = lab::try_advice(&st, &adv, n).map_err(bad)?;
+                r.before = self.lab.push(r.before.clone());
+                r.after = self.lab.push(r.after.clone());
+                self.note(format!("Рекомендация «{}» проверена на виртуальном кристалле", adv.title));
+                Ok(serde_json::to_value(r)?)
+            }
+            "lab_apply" => {
+                // a separate user action: model settings only, never EEPROM or the bus
+                let id: String = arg(a, "id")?;
+                let st = self.state();
+                let adv = lab::advise(&st, self.lab_last_trial())
+                    .into_iter()
+                    .find(|x| x.id == id)
+                    .ok_or_else(|| bad(format!("рекомендация {} больше не актуальна — обновите список", id)))?;
+                let patch = adv
+                    .patch
+                    .clone()
+                    .ok_or_else(|| bad("это ручной шаг на стенде — применить из программы нельзя".into()))?;
+                let before = serde_json::to_value(&self.settings)?;
+                self.settings = lab::patched(&self.settings, Some(&patch)).map_err(bad)?;
+                let env = self.settings.clone();
+                if let Some(sim) = self.link.as_sim() {
+                    sim.set_env(env);
+                }
+                self.persist();
+                self.note(format!(
+                    "Применена рекомендация «{}» (настройки модели). Откат: {}",
+                    adv.title, adv.rollback
+                ));
+                Ok(json!({ "state": self.snapshot(), "before": before, "patch": patch }))
+            }
+            _ => Err(Error::UnknownCommand(cmd.into())),
+        }
+    }
+
     fn status(&mut self) -> Value {
+        self.scope_tick();
         let sim = self.sim_status();
         let meter = self.link.as_sim().map(|s| s.meter());
-        json!({ "sim": sim, "meter": meter, "inputs": {}, "log_head": self.next_id - 1, "link_error": self.link_error })
+        json!({ "sim": sim, "meter": meter, "inputs": {}, "log_head": self.next_id - 1, "link_error": self.link_error,
+                "stats": self.stats, "scope": self.scope.status() })
     }
 
     // ───────────── config files ─────────────
@@ -784,10 +1138,31 @@ impl Engine {
                 }
                 self.link_error = None;
                 self.readback = Readback::empty();
+                self.stats = LinkStats::new();
                 if self.auto_apply {
                     self.apply()?;
                 }
                 Ok(self.snapshot())
+            }
+            c if c.starts_with("scope_") => self.scope_rpc(c, a),
+            c if c.starts_with("lab_") => self.lab_rpc(c, a),
+            "reset_stats" => {
+                self.stats = LinkStats::new();
+                Ok(self.snapshot())
+            }
+            "bridge_timing" => self.bridge_timing(opt::<usize>(a, "n").unwrap_or(50).clamp(1, 1000)),
+            "selftest" => {
+                let report = crate::diag::selftest(&self.settings);
+                self.note(format!(
+                    "Самопроверка на отдельном виртуальном кристалле: {} из {} — активное подключение не затронуто",
+                    report.passed,
+                    report.checks.len()
+                ));
+                Ok(serde_json::to_value(report)?)
+            }
+            "diag_report" => {
+                let tail: usize = opt(a, "log").unwrap_or(30);
+                Ok(json!({ "text": crate::diag::report(self, tail) }))
             }
             "export_config" => Ok(json!({ "text": self.export_text() })),
             "import_config" => {
@@ -817,6 +1192,54 @@ mod tests {
         assert!(e.handle("set_field", json!({"name": "EEWA", "value": 1})).is_err(), "read-only field");
         assert!(e.handle("set_field", json!({"name": "NV_WIPER0", "value": 1})).is_err(), "EEPROM only via nv_write");
         assert!(e.handle("nope", json!({})).is_err());
+    }
+
+    #[test]
+    fn bridge_timing_is_refused_on_the_simulator() {
+        let mut e = Engine::new(None);
+        let frames = e.state().stats.frames;
+        let r = e.handle("bridge_timing", json!({"n": 5})).unwrap();
+        assert_eq!(r["supported"], false);
+        assert_eq!(e.state().stats.frames, frames, "nothing was sent");
+        assert!(crate::transport::ident_has_timing("BRIDGE 2 rpipico spi,spi3,i2c,gpio,timing"));
+        assert!(!crate::transport::ident_has_timing("BRIDGE 1 rpipico spi,spi3,i2c,gpio"));
+    }
+
+    /// A bridge with BRIDGE 2 timing in front of the virtual chip.
+    struct TimedBridge(VirtualChip);
+    impl Link for TimedBridge {
+        fn info(&self) -> crate::transport::LinkInfo {
+            crate::transport::LinkInfo {
+                kind: "serial", name: "тест".into(), detail: String::new(), readback: true
+            }
+        }
+        fn spi(&mut self, tx: &[u8]) -> Result<Vec<u8>> {
+            Ok(self.0.spi(tx))
+        }
+        fn spi3(&mut self, tx: &[u8], drive_bits: u32) -> Result<Vec<u8>> {
+            Ok(self.0.spi3(tx, drive_bits))
+        }
+        fn set_pin(&mut self, _: &str, _: bool) -> Result<()> {
+            Ok(())
+        }
+        fn get_pin(&mut self, _: &str) -> Result<Option<bool>> {
+            Ok(None)
+        }
+        fn bridge_frame_us(&mut self) -> Result<Option<f64>> {
+            Ok(Some(42.0))
+        }
+    }
+
+    #[test]
+    fn bridge_timing_splits_bridge_and_host_time() {
+        let mut e = Engine::new(None);
+        e.link = Box::new(TimedBridge(VirtualChip::new(e.settings.clone())));
+        let wiper = e.state().fields.get("WIPER0").copied();
+        let r = e.handle("bridge_timing", json!({"n": 7})).unwrap();
+        assert_eq!((r["supported"].as_bool(), r["n"].as_u64(), r["errors"].as_u64()), (Some(true), Some(7), Some(0)));
+        assert_eq!(r["bridge_us_mean"].as_f64(), Some(42.0));
+        assert!(r["pc_us_mean"].as_f64().is_some());
+        assert_eq!(e.state().fields.get("WIPER0").copied(), wiper, "reads only");
     }
 
     #[test]
@@ -858,6 +1281,46 @@ mod tests {
         let s = e.handle("power_cycle", json!({})).unwrap();
         assert_eq!(s["fields"]["WIPER0"], 0x20);
         assert_eq!(s["ee_writes"], 1);
+    }
+
+    #[test]
+    fn scope_records_without_touching_the_link() {
+        let mut e = Engine::new(None);
+        e.handle(
+            "scope_start",
+            json!({ "interval_ms": 50, "trigger": { "kind": "code_above", "value": 200, "stop": true } }),
+        )
+        .unwrap();
+        let frames = e.state().stats.frames;
+        for _ in 0..3 {
+            std::thread::sleep(Duration::from_millis(55));
+            e.state();
+        }
+        assert_eq!(e.state().stats.frames, frames, "sampling sends nothing");
+        e.handle("goto", json!({"target": "code", "value": 220})).unwrap();
+        std::thread::sleep(Duration::from_millis(55));
+        let st = e.state().scope;
+        assert!(!st.on, "trigger stopped the recording");
+        assert!(st.fired_ms.is_some());
+        let live = e.handle("scope_get", json!({})).unwrap();
+        assert!(live["marks"].as_array().unwrap().iter().any(|m| m["kind"] == "write"));
+        assert!(live["marks"].as_array().unwrap().iter().any(|m| m["kind"] == "trigger"));
+
+        // keep as A, export, load as B, compare: still no frames
+        e.handle("scope_keep", json!({ "slot": "A" })).unwrap();
+        let text = e.handle("scope_export", json!({ "which": "A", "format": "jsonl" })).unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let frames = e.state().stats.frames;
+        e.handle("scope_load", json!({ "slot": "B", "text": text })).unwrap();
+        let c = e.handle("scope_compare", json!({})).unwrap();
+        assert_eq!(c["a"]["n"], c["b"]["n"]);
+        assert_eq!(e.state().stats.frames, frames, "replay and comparison send nothing");
+        let csv = e.handle("scope_export", json!({ "which": "B", "format": "csv" })).unwrap();
+        assert!(csv["text"].as_str().unwrap().starts_with("t_ms,code"));
+        assert!(e.handle("scope_start", json!({ "trigger": { "kind": "nope" } })).is_err());
+        assert!(e.handle("scope_get", json!({ "which": "C" })).is_err());
     }
 
     #[test]

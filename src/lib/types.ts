@@ -154,6 +154,148 @@ export interface Snapshot {
   sim: SimStatus | null;
   meter: Meter | null;
   ee_writes: number;
+  stats: LinkStats;
+  scope: ScopeStatus;
+}
+
+export interface ScopeStatus {
+  on: boolean;
+  n: number;
+  interval_ms: number;
+  duration_ms: number;
+  fired_ms: number | null;
+  trigger: string | null;
+  rev: number;
+  /** [name, samples] of slots A and B. */
+  slots: [[string, number] | null, [string, number] | null];
+}
+
+export interface ScopeSample {
+  t_ms: number;
+  code: number;
+  rwb: number;
+  vw: number;
+  meter_vw: number | null;
+  meter_rwb: number | null;
+  frame_us: number | null;
+  link_errors: number;
+  sim_errors: number;
+  mismatch: boolean;
+}
+
+export interface ScopeMark {
+  t_ms: number;
+  kind: "write" | "read" | "error" | "trigger" | "note";
+  text: string;
+}
+
+export interface ScopeData {
+  status: ScopeStatus;
+  name: string;
+  source: string;
+  interval_ms: number;
+  fired_ms: number | null;
+  total: number;
+  samples: ScopeSample[];
+  marks: ScopeMark[];
+}
+
+export type TriggerKind = "error" | "mismatch" | "frame_us_above" | "code_above" | "code_below";
+
+export interface ChannelStats {
+  key: string;
+  label: string;
+  unit: string;
+  n: number;
+  mean: number | null;
+  min: number | null;
+  max: number | null;
+}
+
+export interface SessionStats {
+  name: string;
+  source: string;
+  n: number;
+  duration_ms: number;
+  rate_hz: number | null;
+  gaps: number;
+  errors: number;
+  channels: ChannelStats[];
+}
+
+export interface Measurement {
+  id: number;
+  time: number;
+  label: string;
+  note: string;
+  source: "virtual";
+  settings: Settings;
+  code: number;
+  n: number;
+  errors: number;
+  frame_us_mean: number | null;
+  frame_us_max: number | null;
+  rwb: number;
+  vw: number;
+  meter_rwb: number | null;
+  meter_vw: number | null;
+  dev_pct: number | null;
+  issues: string[];
+  ms: number;
+  advice: string | null;
+  phase: "before" | "after" | null;
+}
+
+export interface Advice {
+  id: string;
+  title: string;
+  basis: string;
+  risk: string;
+  effect: string;
+  check: string;
+  rollback: string;
+  patch: Record<string, number> | null;
+}
+
+export interface TryResult {
+  advice: Advice;
+  before: Measurement;
+  after: Measurement;
+  delta: [string, number][];
+}
+
+export interface ScopeCompare {
+  a: SessionStats | null;
+  b: SessionStats | null;
+  delta: [string, number][];
+}
+
+/** Bus statistics of the active link, measured on the PC around each frame. */
+export interface LinkStats {
+  frames: number;
+  link_errors: number;
+  sim_errors: number;
+  last_us: number | null;
+  min_us: number | null;
+  max_us: number | null;
+  mean_us: number | null;
+  source: "pc";
+}
+
+export interface SelfTestCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+  ms: number;
+}
+
+/** Result of `selftest`: always run on a private virtual chip. */
+export interface SelfTest {
+  checks: SelfTestCheck[];
+  passed: number;
+  total_ms: number;
+  source: "virtual";
+  version: string;
 }
 
 export interface Status {
@@ -162,6 +304,8 @@ export interface Status {
   inputs: Record<string, boolean | null>;
   log_head: number;
   link_error: string | null;
+  stats: LinkStats;
+  scope: ScopeStatus;
 }
 
 export interface Txn {
@@ -199,4 +343,4 @@ export interface UsbDev {
   likely_bridge: boolean;
 }
 
-export type ViewId = "overview" | "pot" | "memory" | "board" | "registers" | "hardware" | "learn" | "about";
+export type ViewId = "overview" | "pot" | "memory" | "board" | "registers" | "hardware" | "learn" | "scope" | "lab" | "diag" | "about";

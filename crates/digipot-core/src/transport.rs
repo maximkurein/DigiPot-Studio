@@ -14,6 +14,8 @@
 //!   IR <aa> <hex|-> <n>  → OK <hex> | ERR NACK              I²C write-then-read (repeated start)
 //!   P <pin> 0|1          → OK                               drive a named output pin
 //!   G <pin>              → OK 0|1                           read a named pin
+//!   U                    → OK <µs>                          BRIDGE 2 (cap `timing`): duration of the last
+//!                                                           S or T frame measured on the bridge, CS low → high
 
 use crate::bus;
 use crate::sim::VirtualChip;
@@ -66,6 +68,16 @@ pub trait Link: Send {
     fn as_sim(&mut self) -> Option<&mut VirtualChip> {
         None
     }
+    /// Duration of the last SPI frame measured on the bridge itself (µs), if the
+    /// firmware can tell (BRIDGE 2, cap `timing`). `None`: not supported.
+    fn bridge_frame_us(&mut self) -> Result<Option<f64>> {
+        Ok(None)
+    }
+}
+
+/// `BRIDGE <ver> <board> <caps>` → does the firmware report its own frame time?
+pub fn ident_has_timing(ident: &str) -> bool {
+    ident.split_whitespace().nth(3).is_some_and(|caps| caps.split(',').any(|c| c == "timing"))
 }
 
 impl Link for VirtualChip {
@@ -205,6 +217,13 @@ impl Link for SerialBridge {
     }
     fn get_pin(&mut self, pin: &str) -> Result<Option<bool>> {
         Ok(Some(self.cmd(&format!("G {}", pin))?.trim() == "1"))
+    }
+    fn bridge_frame_us(&mut self) -> Result<Option<f64>> {
+        if !ident_has_timing(&self.ident) {
+            return Ok(None);
+        }
+        let r = self.cmd("U")?;
+        r.trim().parse::<f64>().map(Some).map_err(|_| Error::Link(format!("неверный ответ моста на U: {}", r)))
     }
 }
 
