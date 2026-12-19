@@ -69,18 +69,19 @@ export const CHECKLIST: string[] = [
 ];
 
 /** Bridge wiring: MCU pin → click pin (Connection view and docs). */
+/** Bridge wiring, Black Pill and Blue Pill alike (the drawing: firmware/bridge/<board>/wiring.json). */
 export const WIRING: { mcu: string; board: string; signal: string; dir: "→" | "←" | "↔" | "—"; note?: string }[] = [
   { mcu: "GND", board: "GND", signal: "GND", dir: "—", note: "общий провод — первым" },
-  { mcu: "3V3", board: "3.3V", signal: "VDD", dir: "—", note: "или 5V, если кристалл питается от 5 В (проверьте)" },
-  { mcu: "SCK", board: "SCK", signal: "SCK", dir: "→" },
-  { mcu: "MOSI", board: "MOSI", signal: "SDI/SDO", dir: "↔", note: "запись — от моста; при чтении мост отпускает линию" },
-  { mcu: "D10", board: "CS", signal: "CS", dir: "→", note: "активный 0" },
-  { mcu: "MISO", board: "—", signal: "NC", dir: "—", note: "на click не разведён, не подключать" },
+  { mcu: "3V3", board: "3.3V", signal: "VDD", dir: "—", note: "питание click от моста: уровни SPI = VDD" },
+  { mcu: "PA5", board: "SCK", signal: "SCK", dir: "→", note: "SPI1, студия задаёт 4 МГц" },
+  { mcu: "PA7", board: "MOSI", signal: "SDI/SDO", dir: "↔", note: "запись — от моста; при чтении мост отпускает линию (подтяжка)" },
+  { mcu: "PA4", board: "CS", signal: "CS", dir: "→", note: "активный 0" },
+  { mcu: "PA6", board: "—", signal: "NC", dir: "—", note: "MISO на click не разведён, не подключать" },
 ];
 
 /** Hardware safety notes. Keep them in the UI and in docs (CLAUDE.md rule). */
 export const SAFETY: string[] = [
-  "Уровни логики SPI равны VDD кристалла: при питании 3.3 В не подавайте 5-вольтовые сигналы (Arduino Uno/Mega) без преобразователя уровней.",
+  "Уровни логики SPI равны VDD кристалла: при питании 3.3 В не подавайте 5-вольтовые сигналы без преобразователя уровней; мост на Black Pill или Blue Pill работает от 3.3 В.",
   "Если click установлен в отладочную плату MikroE (Clicker, Fusion, EasyPIC…), её микроконтроллер тоже мастер SPI: остановите его программу или выньте click, прежде чем подключать внешний мост.",
   "Напряжения на A, W, B — только в пределах 0…VDD (абсолютный максимум −0.3…VDD + 0.3 В), ток через любой вывод — не больше 2.5 мА.",
   "Соединяйте землю моста и платы до сигнальных проводов.",

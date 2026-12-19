@@ -11,3 +11,4 @@ pub mod overview;
 pub mod pot;
 pub mod registers;
 pub mod scope;
+pub mod wiring;

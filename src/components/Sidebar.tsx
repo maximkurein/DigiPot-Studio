@@ -1,4 +1,4 @@
-import { Activity, Binary, FlaskConical, Waves, CircuitBoard, Database, GraduationCap, Info, Microchip, SlidersVertical, Usb } from "lucide-react";
+import { Activity, Binary, Code2, FlaskConical, Waves, CircuitBoard, Database, GraduationCap, Info, Microchip, SlidersVertical, Usb } from "lucide-react";
 import type { ReactNode } from "react";
 import { useSim, useStore } from "../lib/store";
 import { fmtEng } from "../lib/format";
@@ -13,6 +13,7 @@ export const NAV: { id: ViewId; label: string; hint: string; icon: ReactNode; gr
   { id: "registers", label: "Регистры", hint: "Биты, запись, чтение", icon: <Binary size={16} />, group: "Устройство" },
   { id: "board", label: "Плата", hint: "mikroBUS, выводы, питание", icon: <CircuitBoard size={16} />, group: "Практика" },
   { id: "hardware", label: "Подключение", hint: "USB-мост, симулятор", icon: <Usb size={16} />, group: "Практика" },
+  { id: "code", label: "Правка кода", hint: "Мост: Black Pill, Blue Pill", icon: <Code2 size={16} />, group: "Практика" },
   { id: "learn", label: "Академия", hint: "Как работает кристалл", icon: <GraduationCap size={16} />, group: "Практика" },
   { id: "scope", label: "Осциллограф", hint: "Запись сеанса, A/B, CSV", icon: <Waves size={16} />, group: "Отладка" },
   { id: "lab", label: "Опыты", hint: "Замеры, рекомендации, история", icon: <FlaskConical size={16} />, group: "Отладка" },

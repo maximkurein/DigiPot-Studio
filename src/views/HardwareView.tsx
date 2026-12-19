@@ -4,6 +4,7 @@ import { useStore } from "../lib/store";
 import { SAFETY, WIRING } from "../lib/board";
 import type { PortInfo, UsbDev } from "../lib/types";
 import { Button, Card, Hint, Led, PageHeader, Select, cx } from "../components/ui";
+import { BridgeWiring } from "../components/BridgeWiring";
 
 const hex4 = (v: number | null) => (v == null ? "—" : v.toString(16).toUpperCase().padStart(4, "0"));
 
@@ -67,7 +68,9 @@ export function HardwareView() {
             </Button>
           </div>
           <Hint>
-            Прошейте <span className="kbd">firmware/bridge/bridge.ino</span> в плату с логикой 3.3 В (RP2040, STM32 Nucleo, ESP32, Arduino Zero/Due) — в ней есть команда <span className="kbd">T</span> для чтения по одной линии. При подключении приложение спрашивает <span className="kbd">?</span> и ждёт ответ <span className="kbd">BRIDGE …</span>.
+            Мост — Black Pill или Blue Pill с прошивкой из <span className="kbd">firmware/bridge</span> (C, без Arduino): «Правка кода» → «⚡ Собрать и прошить» через ST-Link.
+            Порт — USB-UART 3.3 В на PA9/PA10, 115200. При подключении приложение спрашивает <span className="kbd">?</span> и ждёт <span className="kbd">BRIDGE 2 …</span>; чтение по одной линии — команда{" "}
+            <span className="kbd">T</span>.
           </Hint>
         </Card>
 
@@ -127,6 +130,12 @@ export function HardwareView() {
               ))}
             </div>
           )}
+        </Card>
+      </div>
+
+      <div className="mt-4">
+        <Card title="Как соединить платы" icon={<Cable size={15} />} subtitle="Плата моста, DIGI POT click, USB-UART и ST-Link. Наведите на провод.">
+          <BridgeWiring />
         </Card>
       </div>
     </div>

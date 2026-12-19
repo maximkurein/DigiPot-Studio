@@ -14,7 +14,13 @@ test -d node_modules || npm ci
 npm run build
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test -p digipot-core -p digipot-egui
+cargo test -p digipot-core -p digipot-egui -p digipot-studio
+# прошивка моста: все платы (нужен arm-none-eabi-gcc; без него — пропуск)
+if command -v arm-none-eabi-gcc >/dev/null; then
+    for b in firmware/bridge/*/Makefile; do make -s -C "$(dirname "$b")" >/dev/null; done
+else
+    echo 'arm-none-eabi-gcc не найден: сборка моста пропущена'
+fi
 cargo check -p digipot-server -p digipot-studio -p digipot-egui
 git -c core.whitespace=cr-at-eol diff --check
 echo 'verify: OK'

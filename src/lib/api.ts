@@ -92,3 +92,9 @@ export async function openTextFile(filter: FileFilter = { name: "Конфигу�
     inp.click();
   });
 }
+
+/** «Правка кода»: bridge files, make and OpenOCD — desktop app only. */
+export async function codeCall<T = unknown>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  if (!isTauri) throw new Error("Файлы и сборка доступны только в настольном приложении");
+  return invoke<T>("code", { cmd, args });
+}

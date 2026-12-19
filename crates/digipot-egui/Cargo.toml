@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 digipot-core = { path = "../digipot-core" }
 serde_json = "1"
+serde = { version = "1", features = ["derive"] }
 # 0.33 / 0.34: the newest line that builds on Rust 1.88+ (0.34+ needs 1.92)
 eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11"] }
 egui_plot = "0.34"

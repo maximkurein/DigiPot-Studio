@@ -1,0 +1,203 @@
+{
+  "wiring": 1,
+  "title": "Мост USB: Black Pill ↔ DIGI POT click",
+  "about": "Один файл для DigiPot Studio и Pill Studio: кто с кем соединён и что это за плата. Цвета проводов — рекомендация. Новая плата моста — своя папка с таким файлом (см. ../README.md).",
+  "mcu": {
+    "id": "blackpill",
+    "short": "Black Pill",
+    "name": "Black Pill STM32F411CEU6",
+    "chip": "STM32F411CEU6",
+    "usb": "USB-C",
+    "color": "#1d3a7a",
+    "spi_max": "8 МГц",
+    "note": "Разводка WeAct Black Pill v3 (USB-C сверху). Сверяйте по надписям на плате.",
+    "left": [
+      "B12",
+      "B13",
+      "B14",
+      "B15",
+      "A8",
+      "A9",
+      "A10",
+      "A11",
+      "A12",
+      "A15",
+      "B3",
+      "B4",
+      "B5",
+      "B6",
+      "B7",
+      "B8",
+      "B9",
+      "5V",
+      "GND",
+      "3V3"
+    ],
+    "right": [
+      "VB",
+      "C13",
+      "C14",
+      "C15",
+      "R",
+      "A0",
+      "A1",
+      "A2",
+      "A3",
+      "A4",
+      "A5",
+      "A6",
+      "A7",
+      "B0",
+      "B1",
+      "B2",
+      "B10",
+      "3V3",
+      "GND",
+      "5V"
+    ],
+    "swd": [
+      "3V3",
+      "DIO",
+      "CLK",
+      "GND"
+    ]
+  },
+  "boards": [
+    {
+      "id": "click",
+      "name": "DIGI POT click (MCP4161)",
+      "side": "right",
+      "note": "Выводы mikroBUS на плате click: SCK, MOSI (это общий вывод SDI/SDO кристалла), CS, 3.3V, GND. MISO на click не разведён — не подключайте. Если click стоит в отладочной плате MikroE, выньте его или остановите её программу: SPI-мастер должен быть один."
+    },
+    {
+      "id": "uart",
+      "name": "USB-UART 3.3 В",
+      "side": "left",
+      "note": "Порт моста в DigiPot Studio («Подключение» → последовательный мост, 115200)."
+    },
+    {
+      "id": "stlink",
+      "name": "ST-Link",
+      "side": "left",
+      "note": "Прошивка и отладка: «⚡ Собрать и прошить» в DigiPot Studio, SWD в Pill Studio."
+    }
+  ],
+  "wires": [
+    {
+      "pin": "A5",
+      "board": "click",
+      "to": "SCK",
+      "signal": "SPI1_SCK",
+      "dir": "out",
+      "color": "#f5c542",
+      "note": "до 4 МГц; чтение — программно, ~100 кГц"
+    },
+    {
+      "pin": "A7",
+      "board": "click",
+      "to": "MOSI (SDI/SDO)",
+      "signal": "SPI1_MOSI",
+      "dir": "io",
+      "color": "#3b82f6",
+      "note": "запись и чтение по одной линии: на чтении мост отпускает её с подтяжкой"
+    },
+    {
+      "pin": "A4",
+      "board": "click",
+      "to": "CS",
+      "signal": "CS",
+      "dir": "out",
+      "color": "#22c55e",
+      "note": "активный 0"
+    },
+    {
+      "pin": "3V3",
+      "board": "click",
+      "to": "3.3V",
+      "signal": "3V3",
+      "dir": "pwr",
+      "color": "#ef4444",
+      "note": "питание click; уровни SPI = VDD кристалла"
+    },
+    {
+      "pin": "GND",
+      "board": "click",
+      "to": "GND",
+      "signal": "GND",
+      "dir": "gnd",
+      "color": "#6b7280",
+      "note": "общая земля — первой"
+    },
+    {
+      "pin": "A9",
+      "board": "uart",
+      "to": "RX",
+      "signal": "USART1_TX",
+      "dir": "out",
+      "color": "#eab308"
+    },
+    {
+      "pin": "A10",
+      "board": "uart",
+      "to": "TX",
+      "signal": "USART1_RX",
+      "dir": "in",
+      "color": "#84cc16"
+    },
+    {
+      "pin": "GND",
+      "board": "uart",
+      "to": "GND",
+      "signal": "GND",
+      "dir": "gnd",
+      "color": "#6b7280"
+    },
+    {
+      "pin": "DIO",
+      "board": "stlink",
+      "to": "SWDIO",
+      "signal": "SWDIO",
+      "dir": "io",
+      "color": "#06b6d4"
+    },
+    {
+      "pin": "CLK",
+      "board": "stlink",
+      "to": "SWCLK",
+      "signal": "SWCLK",
+      "dir": "out",
+      "color": "#0ea5e9"
+    },
+    {
+      "pin": "GND",
+      "board": "stlink",
+      "to": "GND",
+      "signal": "GND",
+      "dir": "gnd",
+      "color": "#6b7280"
+    },
+    {
+      "pin": "3V3",
+      "board": "stlink",
+      "to": "3.3V",
+      "signal": "3V3",
+      "dir": "pwr",
+      "color": "#ef4444",
+      "note": "питание Black Pill от ST-Link, если USB-C не подключён"
+    }
+  ],
+  "steps": [
+    "Обесточьте плату моста и click.",
+    "Если click стоит в отладочной плате MikroE — выньте его: SPI-мастер должен быть один.",
+    "Соедините GND первым, затем 3.3V моста → 3.3V click.",
+    "SCK → A5, MOSI → A7, CS → A4. MISO click не подключайте (не разведён).",
+    "USB-UART: TX адаптера → A10, RX адаптера → A9, GND.",
+    "ST-Link к разъёму SWD Black Pill: 3V3, DIO, CLK, GND.",
+    "Включите Black Pill от USB-C или ST-Link.",
+    "DigiPot Studio: «Правка кода» → «⚡ Собрать и прошить», затем «Подключение» → последовательный мост на порт USB-UART."
+  ],
+  "warnings": [
+    "Уровни SPI равны VDD кристалла: питайте click от 3.3 В моста, не от 5 В.",
+    "Выводы A, W, B потенциометра — в пределах 0…VDD и не больше 2.5 мА."
+  ]
+}

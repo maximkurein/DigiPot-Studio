@@ -42,6 +42,37 @@ pub fn show(ui: &mut Ui, sh: &Shared, hw: &mut HwState) {
             usb_list(ui, sh, hw);
         },
     );
+    ui.add_space(12.0);
+    drawing(ui, sh, hw);
+}
+
+/// The wiring diagram from firmware/bridge/<board>/wiring.json, board chosen above it.
+fn drawing(ui: &mut Ui, sh: &Shared, hw: &mut HwState) {
+    let p = sh.pal;
+    let boards = crate::wiring_data::bundled();
+    if boards.is_empty() {
+        return;
+    }
+    w::card(
+        ui,
+        &p,
+        "🔧 Как соединить платы",
+        "Плата моста, DIGI POT click, USB-UART и ST-Link. Наведите на провод.",
+        |ui| {
+            ui.horizontal(|ui| {
+                for (i, (_, b)) in boards.iter().enumerate() {
+                    if ui.selectable_label(hw.wiring_board == i, format!("{} · {}", b.mcu.short, b.mcu.chip)).clicked()
+                    {
+                        hw.wiring_board = i;
+                        hw.wiring_hot = None;
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            let (_, wiring) = &boards[hw.wiring_board.min(boards.len() - 1)];
+            super::wiring::show(ui, &p, wiring, &mut hw.wiring_hot, &mut hw.wiring_steps);
+        },
+    );
 }
 
 fn current(ui: &mut Ui, sh: &Shared) {
@@ -117,7 +148,7 @@ fn bridge(ui: &mut Ui, sh: &Shared, hw: &mut HwState) {
             ui,
             &p,
             p.accent,
-            "Прошейте firmware/bridge/bridge.ino в плату с логикой 3.3 В (RP2040, STM32 Nucleo, ESP32, Arduino Zero/Due) — в ней есть команда T для чтения по одной линии. При подключении приложение спрашивает ? и ждёт ответ BRIDGE ….",
+            "Мост — Black Pill или Blue Pill с прошивкой из firmware/bridge (C, без Arduino): make && make flash в папке платы (ST-Link + OpenOCD) или «Правка кода» в настольном приложении на Tauri. Порт — USB-UART 3.3 В на PA9/PA10, 115200. При подключении приложение спрашивает ? и ждёт BRIDGE 2 …; чтение по одной линии — команда T.",
         );
     });
 }

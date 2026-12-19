@@ -132,7 +132,7 @@ impl SerialBridge {
             .map_err(|e| Error::Link(format!("Не удалось открыть {}: {}", path, e)))?;
         let reader = BufReader::new(port.try_clone().map_err(|e| Error::Link(e.to_string()))?);
         let mut b = SerialBridge { port, reader, path: path.to_string(), ident: String::new() };
-        // Boards with auto-reset (classic Arduino, some ESP32) need time to boot.
+        // A bridge that is still booting (reset by the USB-UART DTR, or just flashed) needs time.
         for attempt in 0..12 {
             if attempt == 1 {
                 std::thread::sleep(Duration::from_millis(600));
@@ -311,14 +311,16 @@ fn vendor_hint(vid: u16, pid: u16) -> (Option<&'static str>, bool) {
         | (0x0483, 0x374E)
         | (0x0483, 0x374F)
         | (0x0483, 0x3752)
-        | (0x0483, 0x3753) => (Some("ST-LINK — Nucleo можно использовать как мост (firmware/bridge)"), false),
+        | (0x0483, 0x3753) => {
+            (Some("ST-LINK — программатор: прошивает мост Black Pill / Blue Pill по SWD (firmware/bridge)"), false)
+        }
         (0x0483, _) => (Some("STMicroelectronics — USB-устройство"), false),
-        (0x2E8A, _) => (Some("Raspberry Pi RP2040/RP2350 — подходит как мост"), false),
-        (0x303A, _) => (Some("Espressif ESP32-S2/S3/C3 — подходит как мост"), false),
+        (0x2E8A, _) => (Some("Raspberry Pi RP2040/RP2350 — USB-устройство"), false),
+        (0x303A, _) => (Some("Espressif ESP32-S2/S3/C3 — USB-устройство"), false),
         (0x2341, _) | (0x2A03, _) => (Some("Arduino"), false),
         (0x239A, _) => (Some("Adafruit"), false),
-        (0x067B, _) => (Some("Prolific PL2303 — USB-UART (без SPI)"), false),
-        (0x1A86, _) => (Some("WCH CH34x — USB-UART (CH341A умеет SPI/I²C)"), false),
+        (0x067B, _) => (Some("Prolific PL2303 — USB-UART: порт моста на PA9/PA10"), false),
+        (0x1A86, _) => (Some("WCH CH34x — USB-UART: порт моста на PA9/PA10"), false),
         (0x05AC, _) => (Some("Apple"), false),
         _ => (None, false),
     }

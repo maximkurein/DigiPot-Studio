@@ -33,7 +33,8 @@ DigiPot Studio — приложение для управления и изуч�
 | `SECURITY.md` | безопасность ПО и железа |
 | `docs/INDEX_ru.md` | индекс руководств |
 | `docs/FIRST_RUN_ru.md` | первый запуск с платой |
-| `docs/BRIDGE_ru.md` | прошивка, схема и протокол USB-моста |
+| `docs/BRIDGE_ru.md` | прошивка, схема и протокол USB-моста (Black Pill, Blue Pill) |
+| `firmware/bridge/README.md` | как добавить свою плату моста |
 | `docs/ARCHITECTURE_ru.md` | архитектура кода |
 | `EGUI.md` | нативный интерфейс egui с примерами кода |
 | `PROMPT_TAURI_TO_EGUI.md` | промт для ИИ: перенос Tauri-проекта на egui скилом `tauri-to-egui` |

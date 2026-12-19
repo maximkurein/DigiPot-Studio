@@ -343,4 +343,61 @@ export interface UsbDev {
   likely_bridge: boolean;
 }
 
-export type ViewId = "overview" | "pot" | "memory" | "board" | "registers" | "hardware" | "learn" | "scope" | "lab" | "diag" | "about";
+export type ViewId = "overview" | "pot" | "memory" | "board" | "registers" | "hardware" | "code" | "learn" | "scope" | "lab" | "diag" | "about";
+
+// ───────────── «Правка кода» (desktop) ─────────────
+
+export interface CodeFile {
+  name: string;
+  path: string;
+  mtime_ms: number | null;
+  size: number;
+}
+
+export interface CodeProject {
+  id: "bridge";
+  title: string;
+  hint: string;
+  dir: string;
+  files: CodeFile[];
+}
+
+export interface CodeSettings {
+  editor: string;
+  editor_cmd: string;
+  autobuild: boolean;
+  port: string;
+  /** bridge board folder under firmware/bridge: blackpill, bluepill, … */
+  board: string;
+}
+
+export interface BridgeBoard {
+  id: string;
+  short: string;
+  name: string;
+  chip: string;
+  dir: string;
+  /** contents of the board's wiring.json */
+  wiring: unknown;
+}
+
+export interface CodeInfo {
+  settings: CodeSettings;
+  projects: CodeProject[];
+  board: string | null;
+  boards: BridgeBoard[];
+  bridge_root: string;
+  editors: { id: string; label: string; found: boolean }[];
+  tools: { name: string; path: string | null }[];
+  sketch_version: string | null;
+  elf: string | null;
+  pill_studio: boolean;
+}
+
+export interface CodeJob {
+  kind: string;
+  running: boolean;
+  ok: boolean | null;
+  lines: string[];
+  ident: string | null;
+}

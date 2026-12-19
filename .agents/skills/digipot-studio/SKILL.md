@@ -7,7 +7,7 @@ description: Разработка и проверка DigiPot Studio — при�
 
 ## Выбор проекта
 
-Корень — каталог с `crates/digipot-core` в `Cargo.toml` и `config/version.json`. Копия этого скилла в `~/Project/AI/skills/digipot-studio` хранит инструкции, для работы нужен checkout DigiPot-Studio. Прочитай CLAUDE.md, AGENTS.md, ROADMAP.md и `git status -sb`. Прошивка моста одна — `firmware/bridge/bridge.ino`, протокол `BRIDGE 2` (команда `U` — время кадра на мосте) в `docs/BRIDGE_ru.md`.
+Корень — каталог с `crates/digipot-core` в `Cargo.toml` и `config/version.json`. Копия этого скилла в `~/Project/AI/skills/digipot-studio` хранит инструкции, для работы нужен checkout DigiPot-Studio. Прочитай CLAUDE.md, AGENTS.md, ROADMAP.md и `git status -sb`. Прошивка моста — `firmware/bridge` (C без HAL и без Arduino, arduino-cli не используется): `common/` — протокол `BRIDGE 2` (`?`, `CFG`, `S`, `T`, `U`), папки плат `blackpill/` (F411) и `bluepill/` (F103) с `board.c`, Makefile, линкер-скриптом и `wiring.json`; описание в `docs/BRIDGE_ru.md`, новая плата — `firmware/bridge/README.md`.
 
 ## Где вносить изменения
 
@@ -21,7 +21,9 @@ description: Разработка и проверка DigiPot Studio — при�
 - `scope.rs`: запись берёт только то, что движок уже знает (код, расчёт, мультиметр симулятора, статистика) и не посылает кадров. Сеансы — JSONL, воспроизведение и сравнение — чистые данные.
 - `lab.rs`: замер и проверка совета идут на собственном `Engine` с `VirtualChip`; тесты охраняют, что активное подключение не получает кадров и настройки не меняются. Совет без `patch` — ручной шаг на стенде. `lab_apply` — отдельное подтверждённое действие, меняет только настройки модели и пишет откат в журнал; EEPROM и шину не трогает. Новый совет: основание, риск, эффект, проверка, откат обязательны.
 - `ai.rs`: только loopback (127.0.0.1, localhost, ::1) и только http; запрос — по кнопке пользователя. Ответ показывается текстом и не исполняется, ключи не хранятся. Тесты используют поддельный сервер на `TcpListener`.
-- `bridge_timing`: время кадра на мосте — замер прошивки (`micros()` от CS↓ до CS↑), на симуляторе возвращает `supported: false`. Не выдавай время ПК за время SPI.
+- Мост: правка протокола — только `common/bridge.c`, регистры — `board.c` платы; после правки `make -C firmware/bridge/blackpill && make -C firmware/bridge/bluepill` и `cargo test -p digipot-studio` (тест сверяет копию в `code.rs` с файлами). Новая плата — папка + строки в `BRIDGE` (`src-tauri/src/code.rs`) и `BOARDS` (`crates/digipot-egui/src/wiring_data.rs`). Прошивать плату только с согласия пользователя.
+- «Правка кода» (`src-tauri/src/code.rs`, `src/views/CodeView.tsx`) — только Tauri; схема соединения — `BridgeWiring.tsx` и egui `views/wiring.rs` (копия из Pill Studio, та же раскладка без пересечений).
+- `bridge_timing`: время кадра на мосте — замер прошивки (счётчик DWT от CS↓ до CS↑), на симуляторе возвращает `supported: false`. Не выдавай время ПК за время SPI.
 - Обход снимков egui (`DIGIPOT_SHOTS`) работает на движке без файла настроек: он не трогает сохранённые настройки и историю опытов.
 - egui: движок в потоке `worker.rs`, окно не ждёт мост. Диалоги файлов — только в UI-потоке. Глифы эмодзи берутся из встроенного шрифта egui: символы новее Unicode 8 (🩺, 🧪, 🤖) рисуются квадратом — проверяй по снимкам.
 

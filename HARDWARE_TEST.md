@@ -19,9 +19,9 @@ ls /dev/cu.usbmodem* /dev/cu.usbserial* 2>/dev/null
 
 ## 2. Мост
 
-- [ ] Прошейте `firmware/bridge/bridge.ino` (подробно — [docs/BRIDGE_ru.md](docs/BRIDGE_ru.md)).
-- [ ] Соедините сначала GND, затем 3.3V, SCK, MOSI, CS (D10). MISO не нужен: на click он не разведён.
-- [ ] В мониторе порта 115200 8N1 отправьте `?`. Ожидается `BRIDGE 2 <плата> spi,spi3,i2c,gpio,timing`. Отправьте `S 0040`, затем `U` — ожидается `OK <мкс>` (десятки микросекунд). Закройте монитор порта.
+- [ ] Соберите и прошейте мост: `make -C firmware/bridge/blackpill flash` (или `bluepill`), либо «Правка кода» → «⚡ Собрать и прошить» (подробно — [docs/BRIDGE_ru.md](docs/BRIDGE_ru.md)).
+- [ ] Соедините сначала GND, затем 3.3V, PA5 → SCK, PA7 → MOSI, PA4 → CS; USB-UART: TX → PA10, RX → PA9. MISO не нужен: на click он не разведён.
+- [ ] В мониторе порта 115200 8N1 отправьте `?`. Ожидается `BRIDGE 2 blackpill-f411 spi,spi3,timing` (или `bluepill-f103`). Отправьте `S 0040`, затем `U` — ожидается `OK <мкс>` (десятки микросекунд). Закройте монитор порта.
 
 ## 3. Связь
 

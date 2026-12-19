@@ -12,6 +12,7 @@ mod shots;
 mod theme;
 mod views;
 mod widgets;
+mod wiring_data;
 mod worker;
 
 /// Same artwork as `src-tauri/icons/icon.icns`. Without it eframe installs its

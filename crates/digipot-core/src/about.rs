@@ -6,9 +6,9 @@
 /// Название приложения.
 pub const NAME: &str = "DigiPot Studio";
 /// Версия приложения (совпадает с `CARGO_PKG_VERSION`, см. тест ниже).
-pub const VERSION: &str = "0.4.0";
+pub const VERSION: &str = "0.5.0";
 /// Дата выпуска, DD.MM.YYYY.
-pub const RELEASE_DATE: &str = "12.12.2026";
+pub const RELEASE_DATE: &str = "19.12.2026";
 /// Разработчик.
 pub const AUTHOR: &str = "Kurein M N";
 /// Лицензия исходного кода.
@@ -18,7 +18,7 @@ pub const REPOSITORY: &str = "https://github.com/maximkurein/DigiPot-Studio";
 /// Зеркало репозитория (Forgejo, локальная сеть).
 pub const MIRROR: &str = "http://100.64.0.12:3000/mxm/DigiPot-Studio";
 
-/// «DigiPot Studio v0.4.0 · Kurein M N» — для журналов и заголовков окон.
+/// «DigiPot Studio v0.5.0 · Kurein M N» — для журналов и заголовков окон.
 pub fn title() -> String {
     format!("{NAME} v{VERSION} · {AUTHOR}")
 }

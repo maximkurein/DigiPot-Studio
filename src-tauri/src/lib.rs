@@ -5,7 +5,17 @@ use serde_json::Value;
 use std::sync::Mutex;
 use tauri::Manager;
 
+mod code;
+
 struct AppState(Mutex<Engine>);
+struct CodeState(Mutex<code::CodeCtx>);
+
+/// «Правка кода»: bridge files, make and OpenOCD (desktop only, never in the web build).
+#[tauri::command]
+async fn code(state: tauri::State<'_, CodeState>, cmd: String, args: Value) -> Result<Value, String> {
+    let mut c = state.0.lock().map_err(|_| "code state poisoned".to_string())?;
+    code::handle(&mut c, &cmd, &args)
+}
 
 /// Runs on Tauri's async pool so slow hardware I/O never blocks the UI thread.
 #[tauri::command]
@@ -69,9 +79,11 @@ pub fn run() {
         .setup(|app| {
             let cfg = app.path().app_config_dir().ok().map(|d| d.join("digipot-studio.json"));
             app.manage(AppState(Mutex::new(Engine::new(cfg))));
+            let code_cfg = app.path().app_config_dir().ok().map(|d| d.join("code.json"));
+            app.manage(CodeState(Mutex::new(code::CodeCtx::new(code_cfg))));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![rpc, ai_ask, save_text, load_text, open_url])
+        .invoke_handler(tauri::generate_handler![rpc, code, ai_ask, save_text, load_text, open_url])
         .run(tauri::generate_context!())
         .expect("error while running DigiPot Studio");
 }

@@ -174,6 +174,10 @@ pub struct HwState {
     pub port: String,
     pub baud: u32,
     pub loaded: bool,
+    /// «Как соединить платы»: bundled board index, hovered wire, steps shown
+    pub wiring_board: usize,
+    pub wiring_hot: Option<usize>,
+    pub wiring_steps: bool,
 }
 
 #[derive(Default, PartialEq, Clone, Copy)]

@@ -11,6 +11,7 @@ import { RegistersView } from "./views/RegistersView";
 import { PotView } from "./views/PotView";
 import { MemoryView } from "./views/MemoryView";
 import { HardwareView } from "./views/HardwareView";
+import { CodeView } from "./views/CodeView";
 import { LearnView } from "./views/LearnView";
 import { DiagView } from "./views/DiagView";
 import { ScopeView } from "./views/ScopeView";
@@ -25,6 +26,7 @@ const VIEWS: Record<ViewId, () => ReactNode> = {
   board: () => <BoardView />,
   registers: () => <RegistersView />,
   hardware: () => <HardwareView />,
+  code: () => <CodeView />,
   learn: () => <LearnView />,
   scope: () => <ScopeView />,
   lab: () => <LabView />,

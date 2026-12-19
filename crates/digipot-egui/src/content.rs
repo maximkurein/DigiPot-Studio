@@ -255,19 +255,20 @@ pub const CHECKLIST: &[&str] = &[
     "Подайте на A и B напряжения в пределах 0…VDD и проверьте V_W мультиметром на кодах 0, 128, 256.",
 ];
 
-/// Bridge wiring: (MCU pin, direction, board pin, signal, note).
+/// Bridge wiring (Black Pill and Blue Pill: the same pins): (MCU pin, direction, board pin, signal, note).
+/// The drawn diagram comes from firmware/bridge/<board>/wiring.json.
 pub const WIRING: &[(&str, &str, &str, &str, &str)] = &[
     ("GND", "—", "GND", "GND", "общий провод — первым"),
-    ("3V3", "—", "3.3V", "VDD", "или 5V, если кристалл питается от 5 В (проверьте)"),
-    ("SCK", "→", "SCK", "SCK", ""),
-    ("MOSI", "↔", "MOSI", "SDI/SDO", "запись — от моста; при чтении мост отпускает линию"),
-    ("D10", "→", "CS", "CS", "активный 0"),
-    ("MISO", "—", "—", "NC", "на click не разведён, не подключать"),
+    ("3V3", "—", "3.3V", "VDD", "питание click от моста: уровни SPI = VDD"),
+    ("PA5", "→", "SCK", "SCK", "SPI1, студия задаёт 4 МГц"),
+    ("PA7", "↔", "MOSI", "SDI/SDO", "запись — от моста; при чтении мост отпускает линию (подтяжка)"),
+    ("PA4", "→", "CS", "CS", "активный 0"),
+    ("PA6", "—", "—", "NC", "MISO на click не разведён, не подключать"),
 ];
 
 /// Hardware safety notes. Keep them in the UI and in docs (CLAUDE.md rule).
 pub const SAFETY: &[&str] = &[
-    "Уровни логики SPI равны VDD кристалла: при питании 3.3 В не подавайте 5-вольтовые сигналы (Arduino Uno/Mega) без преобразователя уровней.",
+    "Уровни логики SPI равны VDD кристалла: при питании 3.3 В не подавайте 5-вольтовые сигналы без преобразователя уровней; мост на Black Pill или Blue Pill работает от 3.3 В.",
     "Если click установлен в отладочную плату MikroE (Clicker, Fusion, EasyPIC…), её микроконтроллер тоже мастер SPI: остановите его программу или выньте click, прежде чем подключать внешний мост.",
     "Напряжения на A, W, B — только в пределах 0…VDD (абсолютный максимум −0.3…VDD + 0.3 В), ток через любой вывод — не больше 2.5 мА.",
     "Соединяйте землю моста и платы до сигнальных проводов.",
